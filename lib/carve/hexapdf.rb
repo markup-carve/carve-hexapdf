@@ -84,7 +84,7 @@ module Carve
         composer = ::HexaPDF::Composer.new(page_size: page_size, margin: margin)
         Renderer.new(composer, base_font: base_font, code_font: code_font,
                      link_color: link_color, highlight_color: highlight_color,
-                     styles: styles, renderers: renderers).render_document(ast)
+                     styles: styles, renderers: renderers).render_document(expand_snippets(ast))
         composer.write_to_string
       end
 
@@ -125,6 +125,20 @@ module Carve
         return tree if Array(extensions).empty?
 
         render_view(tree, extensions)
+      end
+
+      # A snippet use has no children: its copy exists only in the render
+      # view (C2-N-091, C2-A-221), so a tree that holds one is drawn from there.
+      def expand_snippets(tree)
+        snippet_use?(tree) ? render_view(tree, nil) : tree
+      end
+
+      def snippet_use?(node)
+        case node
+        when Hash then node[:type] == "snippet_use" || node.each_value.any? { |value| snippet_use?(value) }
+        when Array then node.any? { |value| snippet_use?(value) }
+        else false
+        end
       end
 
       # The view the HTML renderer would draw. Document transforms (heading
