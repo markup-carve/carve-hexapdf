@@ -104,8 +104,8 @@ module Carve
         when "include"          then include_node(node, target)
         when "block_image", "image" then image_block(node, target)
         when "block_extension"  then container_of(extension_content(node), target)
-        when "raw_block", "comment", "abbreviation_def"
-          # No meaningful PDF form - drop.
+        when "raw_block", "comment", "abbreviation_def", "snippet_definition"
+          # No meaningful PDF form - drop. A snippet definition renders nothing (C2-H-214).
         else
           if inline_children?(node[:children])
             emit_paragraph(node[:children], target)
