@@ -12,6 +12,7 @@ carve-hexapdf reads the Carve 0.2 tree and needs carve-lang 0.2. Navigation exte
 ### Breaking
 
 - Ported to Carve 0.2: the renderer reads the 0.2 tree (AST contract 2.0) and requires carve-lang `>= 0.2.0, < 0.3.0`. Captions are caption nodes on the block they describe (0.2 has no figure node), and divs draw their quoted title (#73).
+- Ruby 3.2 or newer is required, as in carve-lang 0.2 (#87).
 - Include warnings carry the engine's `code` (`include-not-found`, `include-outside-root`, `include-cycle`), and `on_includes:` dependencies carry `path`, `from`, `read` and `file` instead of `resolved` and `denial` (#73).
 - `profile:` no longer changes the parse; a 0.2 profile restricts the HTML render (#73).
 
