@@ -15,13 +15,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ruby: ["3.1", "3.2", "3.3", "3.4"]
+        ruby: ["3.2", "3.3", "3.4"]
 
     steps:
       - uses: actions/checkout@v7
 
-      # The Carve 0.2 engine is carve-rb built from git: the runner's Rust
-      # toolchain compiles it, and rb-sys needs libclang for its bindings.
+      # The carve-lang gem builds its native extension with rb-sys and libclang.
       - name: Install libclang
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libclang-dev
 
