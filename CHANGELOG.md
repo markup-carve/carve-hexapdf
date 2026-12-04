@@ -22,6 +22,11 @@ carve-hexapdf reads the Carve 0.2 tree and needs carve-lang 0.2. Navigation exte
 - A top-level `{.page-break}` thematic break starts a new page instead of drawing a bar; a break on an empty page adds no blank page (#83).
 - Named snippets are drawn as their value where they are used (#86).
 
+### Release preparation
+
+- The 0.2 port moved to main (#74), with engine readiness checks and interim binding pins (#75, #76, #79). The published `carve-lang` 0.2.0 gem replaces those interim pins.
+- Removed the obsolete substitution node from the inline vocabulary (#82) and updated documentation after the branch switch (#84). The release changelog was completed against the merged work (#88).
+
 **Full Changelog**: https://github.com/markup-carve/carve-hexapdf/compare/v0.1.7...v0.2.0
 
 ## [0.1.7] - 2026-11-12
