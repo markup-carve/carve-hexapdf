@@ -5,14 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-04
 
-## [0.2.0] - 2026-11-27
 carve-hexapdf reads the Carve 0.2 tree and needs carve-lang 0.2. Navigation extensions now reach the PDF, and a `{.page-break}` thematic break starts a new page.
 
 ### Breaking
 
 - Ported to Carve 0.2: the renderer reads the 0.2 tree (AST contract 2.0) and requires carve-lang `>= 0.2.0, < 0.3.0`. Captions are caption nodes on the block they describe (0.2 has no figure node), and divs draw their quoted title (#73).
+- Ruby 3.2 or newer is required, as in carve-lang 0.2 (#87).
 - Include warnings carry the engine's `code` (`include-not-found`, `include-outside-root`, `include-cycle`), and `on_includes:` dependencies carry `path`, `from`, `read` and `file` instead of `resolved` and `denial` (#73).
 - `profile:` no longer changes the parse; a 0.2 profile restricts the HTML render (#73).
 
@@ -21,6 +21,8 @@ carve-hexapdf reads the Carve 0.2 tree and needs carve-lang 0.2. Navigation exte
 - `extensions:` selects the engine's standard extensions. The navigation extensions (autolink, heading numbers, permalinks, table of contents) are drawn from the render view (#77, #78).
 - A top-level `{.page-break}` thematic break starts a new page instead of drawing a bar; a break on an empty page adds no blank page (#83).
 - Named snippets are drawn as their value where they are used (#86).
+
+**Full Changelog**: https://github.com/markup-carve/carve-hexapdf/compare/v0.1.7...v0.2.0
 
 ## [0.1.7] - 2026-11-12
 

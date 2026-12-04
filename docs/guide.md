@@ -29,10 +29,9 @@ gem "carve-hexapdf"
 bundle install
 ```
 
-`carve-hexapdf` depends on `carve-lang` (a native gem that builds the Carve
-engine via Rust) and on `hexapdf`. It reads the Carve 0.2 tree (AST contract
-2.0). No 0.2 `carve-lang` is released yet, so the `Gemfile` builds carve-rb
-from git at a pinned commit, which needs Rust 1.88 or newer and libclang.
+`carve-hexapdf` depends on the published `carve-lang` 0.2 gem (a native gem
+that builds the Carve engine via Rust) and on `hexapdf`. It reads the Carve 0.2
+tree (AST contract 2.0). Building the native gem from source needs Rust and libclang.
 
 ## Usage
 
