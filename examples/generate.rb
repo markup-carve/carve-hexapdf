@@ -25,11 +25,11 @@ require "stringio"
 require "tempfile"
 
 # Resolve the gem whether run from a checkout (sibling carve-rb) or installed.
-# OPT-IN, for the reason the Gemfile spells out: on `File.directory?` alone,
+# OPT-IN, independent of the published-engine Gemfile: on `File.directory?` alone,
 # merely HAVING a carve-rb checkout beside this one silently replaced the
 # pinned engine with whatever that working tree was parked on, so the committed
 # PDFs recorded an engine nobody stated. CARVE_RB_PATH has to be set on
-# purpose, and it is the same variable the Gemfile reads.
+# purpose when this script runs directly without Bundler.
 sibling_rb = ENV["CARVE_RB_PATH"]
 if sibling_rb && !sibling_rb.empty?
   lib = File.expand_path("lib", sibling_rb)

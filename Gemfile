@@ -11,18 +11,8 @@ gemspec
 # must still agree - a pin below the floor makes bundler unsatisfiable.
 # `script/verify_engine_pin.rb` reads the pin back in CI.
 #
-# CARVE_RB_PATH swaps in a local carve-rb checkout. It is opt-in, because a
-# sibling checkout that merely existed used to replace the pinned engine
-# silently (markup-carve/jekyll-carve#3), and verify_engine_pin.rb refuses a run
-# that used it.
-#
 # There is no committed Gemfile.lock. The rest of the bundle floats on purpose,
 # and the `suite` job in `.github/workflows/engine-drift.yml` notices when it moves.
-carve_rb = ENV["CARVE_RB_PATH"]
-if carve_rb && !carve_rb.empty?
-  raise "CARVE_RB_PATH=#{carve_rb} is not a directory" unless File.directory?(carve_rb)
+raise "CARVE_RB_PATH is unsupported by this published-engine bundle" if ENV["CARVE_RB_PATH"]
 
-  gem "carve-lang", path: File.expand_path(carve_rb)
-else
-  gem "carve-lang", "= 0.2.0"
-end
+gem "carve-lang", "= 0.2.1"

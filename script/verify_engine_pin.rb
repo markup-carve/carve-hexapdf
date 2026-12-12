@@ -9,9 +9,8 @@
 #
 #   * the version is dropped or loosened, so the bundle floats - the shape of
 #     #10, two AST renames landing upstream while the badge stayed green;
-#   * `CARVE_RB_PATH` is set, which swaps the pinned engine for whatever a
-#     sibling working tree is parked on (until this run it did not even need
-#     setting: the directory merely existing was enough);
+#   * a local path replaces the published engine with a sibling working tree
+#     (before the explicit pin, the directory merely existing was enough);
 #   * a restored bundler cache resolved before the pin last moved.
 #
 # It matters more here than in a renderer that would crash on a surprise: this
