@@ -42,7 +42,8 @@ Gem::Specification.new do |spec|
   spec.add_dependency "carve-lang", ">= 0.2.1", "< 0.3.0"
   # The pure-Ruby PDF composition engine. Dual-licensed AGPL-3.0 / commercial;
   # see README "Licensing".
-  spec.add_dependency "hexapdf", ">= 1.0"
+  # 1.12.0 keeps a split task list on one page, losing the marker continuation.
+  spec.add_dependency "hexapdf", ">= 1.0", "< 1.12.0"
 
   spec.add_development_dependency "minitest", ">= 5.0"
   spec.add_development_dependency "rake", "~> 13.0"
