@@ -36,7 +36,7 @@ Gem::Specification.new do |spec|
   # The Carve parser (native gem over carve-rs) provides Carve.parse.
   #
   # The range is the 0.2 line only. 0.2 replaced the tree this renderer reads
-  # (AST contract 2.0), and on this org's 0.x line `0.2` is the major, so
+  # (AST contract 3.0), and on this org's 0.x line `0.2` is the major, so
   # < 0.3.0 admits every 0.2 minor and stops at the next breaking engine.
   # test/engine_floor_test.rb checks the vocabulary of the resolved engine.
   spec.add_dependency "carve-lang", ">= 0.2.1", "< 0.3.0"
