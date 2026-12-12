@@ -155,15 +155,15 @@ module Carve
         require_tree_v2(JSON.parse(JSON.generate(view), symbolize_names: true))
       end
 
-      # The renderer reads the 0.2 tree. carve-rb's 0.2 line still carries the gem
-      # version of the last 0.1 release, so the gemspec range cannot tell the
-      # two engines apart; the tree's own contract version can.
+      # The renderer reads the 0.2 tree. The 0.2.1 engine uses AST contract 3.0;
+      # the released 0.2.0 engine uses 2.0. Both carry the same node fields this
+      # renderer reads, while a 0.1 tree has a different shape.
       def require_tree_v2(tree)
         version = tree.is_a?(Hash) ? tree[:astVersion].to_s : ""
-        return tree if version.start_with?("2.")
+        return tree if version.start_with?("2.", "3.")
 
         raise ::Carve::Hexapdf::EngineError,
-              "carve-hexapdf needs the Carve 0.2 engine (AST contract 2.x); the installed " \
+              "carve-hexapdf needs the Carve 0.2 engine (AST contract 2.x or 3.x); the installed " \
               "carve-lang #{::Carve::VERSION} produced #{version.empty? ? 'a 0.1 tree' : "contract #{version}"}"
       end
 
