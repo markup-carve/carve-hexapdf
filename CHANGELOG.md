@@ -9,11 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixes
 
-- Prepare the PDF renderer for the carve-lang 0.2.1 tree and engine contract.
+- Prepare the PDF renderer for the carve-lang 0.2.1 tree and engine contract (#91).
 
 ### Improvements
 
-- Raise the carve-lang dependency floor to 0.2.1.
+- Raise the carve-lang dependency floor to 0.2.1 (#91).
+- README badges (#90).
 
 ## [0.2.0] - 2026-12-04
 
