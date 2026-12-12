@@ -38,6 +38,6 @@ class TreeV2Test < Minitest::Test
       Carve::Hexapdf.send(:require_tree_v2, { type: "document", children: [] })
     end
     assert_match(/Carve 0.2 engine/, error.message)
-    assert_equal "2.0", Carve::Hexapdf.send(:require_tree_v2, Carve.parse("x"))[:astVersion]
+    assert_equal "3.0", Carve::Hexapdf.send(:require_tree_v2, Carve.parse("x"))[:astVersion]
   end
 end
