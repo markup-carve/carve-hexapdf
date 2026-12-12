@@ -9,14 +9,14 @@ bundle exec rake test
 
 ### Which engine you are testing against
 
-`Gemfile` pins the published `carve-lang` 0.2.0 gem:
+Until `carve-lang` 0.2.1 is published, `Gemfile` pins its release-preparation commit:
 
 ```sh
 bundle exec ruby script/verify_engine_pin.rb
-# carve-lang 0.2.0 from https://rubygems.org/ (Gemfile pins 0.2.0)
+# carve-lang 0.2.1 from the pinned carve-rb commit
 ```
 
-The gemspec range is `>= 0.2.0, < 0.3.0`.
+The gemspec range is `>= 0.2.1, < 0.3.0`.
 
 CI runs that before the suite and refuses when the Gemfile, the resolved bundle
 and the loaded library disagree. To develop against a local carve-rb checkout,
@@ -28,7 +28,7 @@ CARVE_RB_PATH=../carve-rb bundle install
 ```
 
 An installed copy of this gem resolves differently, through the range
-`carve-hexapdf.gemspec` declares - today `>= 0.2.0, < 0.3.0`. The two can
+`carve-hexapdf.gemspec` declares - today `>= 0.2.1, < 0.3.0`. The two can
 differ, and the difference is not academic: this gem
 reads an AST whose node vocabulary was renamed once already inside 0.1.
 `test/engine_floor_test.rb` asks whether the engine under `bundle exec rake

@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-12
+
+### Fixes
+
+- Prepare the PDF renderer for the carve-lang 0.2.1 tree and engine contract.
+
+### Improvements
+
+- Raise the carve-lang dependency floor to 0.2.1.
+
 ## [0.2.0] - 2026-12-04
 
 carve-hexapdf reads the Carve 0.2 tree and needs carve-lang 0.2. Navigation extensions now reach the PDF, and a `{.page-break}` thematic break starts a new page.
