@@ -13,4 +13,6 @@ gemspec
 #
 # There is no committed Gemfile.lock. The rest of the bundle floats on purpose,
 # and the `suite` job in `.github/workflows/engine-drift.yml` notices when it moves.
+raise "CARVE_RB_PATH is unsupported by this published-engine bundle" if ENV["CARVE_RB_PATH"]
+
 gem "carve-lang", "= 0.2.1"
