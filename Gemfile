@@ -24,5 +24,5 @@ if carve_rb && !carve_rb.empty?
 
   gem "carve-lang", path: File.expand_path(carve_rb)
 else
-  gem "carve-lang", git: "https://github.com/markup-carve/carve-rb", ref: "a091609d2cb97d43a762098e0216499b33e4e8d2"
+  gem "carve-lang", git: "https://github.com/markup-carve/carve-rb", ref: "9fe48375e9d6fb0c5eac6be05876df31ad11948f"
 end
