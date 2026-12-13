@@ -4,6 +4,7 @@ require_relative "image_source"
 
 require "stringio"
 
+require_relative "anchors"
 require_relative "style_map"
 
 module Carve
@@ -65,6 +66,7 @@ module Carve
                                            highlight_color: highlight_color,
                                            styles: styles))
         @renderers = renderers || {}
+        @anchors = Anchors.new({})
         @drawable = {}
         @warned = {}
       end
@@ -74,8 +76,10 @@ module Carve
         @footnote_defs = collect_footnote_defs(doc)
         @footnotes = []
         @footnote_numbers = {}
+        @anchors = Anchors.new(doc)
         Array(doc[:children]).each { |node| draw(node) { block(node, @c) } }
         draw({ children: @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } } }) { render_footnotes(@c) }
+        @anchors.finish(@c.document)
         @c
       end
 
@@ -111,6 +115,10 @@ module Carve
       # ---- block dispatch ------------------------------------------------
 
       def block(node, target)
+        @anchors.within(node) { draw_block(node, target) }
+      end
+
+      def draw_block(node, target)
         # 0.2 has no figure node: a caption belongs to the block it describes.
         return captioned(node, target) if node[:caption] && !%w[table figure_group].include?(node[:type])
 
@@ -229,7 +237,7 @@ module Carve
         content = resolve_nbsp(node[:value]).chomp
         style = style_for("code.block", inherited_font: true, with_box: true)
         box = style.delete(:box)
-        target.text(drawable_text(content, style[:font] || code_font), **style, box_style: box)
+        target.text(drawable_text(content, style[:font] || code_font), **style, **anchor_style, box_style: box)
       end
 
       def list(node, target)
@@ -265,7 +273,7 @@ module Carve
         target.list(**style, marker_type: marker, start_number: start) do |list_box|
           items.each do |item|
             list_box.container do |cell|
-              Array(item[:children]).each { |ch| block(ch, cell) }
+              @anchors.within(item) { Array(item[:children]).each { |ch| block(ch, cell) } }
             end
           end
         end
@@ -312,12 +320,14 @@ module Carve
           # `children` is a flat run of definition_term / definition_description
           # nodes, not term/definition pairs.
           Array(node[:children]).each do |item|
-            case item[:type]
-            when "definition_term"
-              cont.formatted_text(inline_runs(item[:children], bold: true), margin: [2, 0, 1])
-            when "definition_description"
-              cont.container(style: { padding: [0, 0, 0, style[:definition_indent]] }) do |dcont|
-                Array(item[:children]).each { |ch| block(ch, dcont) }
+            @anchors.within(item) do
+              case item[:type]
+              when "definition_term"
+                cont.formatted_text(inline_runs(item[:children], bold: true), margin: [2, 0, 1])
+              when "definition_description"
+                cont.container(style: { padding: [0, 0, 0, style[:definition_indent]] }) do |dcont|
+                  Array(item[:children]).each { |ch| block(ch, dcont) }
+                end
               end
             end
           end
@@ -404,7 +414,7 @@ module Carve
       # the panel wrapper adds nothing to it.
       def panel(node, target)
         children = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
-          node[:type] == "table" ? table(node, cont) : captioned(node, cont)
+          @anchors.within(node) { node[:type] == "table" ? table(node, cont) : captioned(node, cont) }
         end
         emit_box(keep_together(children), target)
       end
@@ -465,12 +475,12 @@ module Carve
       def image_block(node, target)
         image = load_image(@images.resolve(node[:src].to_s), node[:src])
         if image
-          target.image(image, **style_for("image"))
+          target.image(image, **style_for("image"), **anchor_style)
         else
           alt = resolve_nbsp(node[:alt])
           alt = "[image: #{node[:src]}]" if alt.empty?
           font = [base_font, { variant: :italic }]
-          target.formatted_text([{ text: drawable_text(alt, font), font: font }],
+          target.formatted_text([{ text: drawable_text(alt, font), font: font, **anchor_style }],
                                 margin: [0, 0, BLOCK_GAP])
         end
       end
@@ -483,7 +493,7 @@ module Carve
         style = style_for("math", with_box: true)
         box = style.delete(:box)
         style[:font] ||= code_font
-        target.text(drawable_text(node[:value].to_s, style[:font]), **style,
+        target.text(drawable_text(node[:value].to_s, style[:font]), **style, **anchor_style,
                     text_align: :center, box_style: box)
       end
 
@@ -499,7 +509,7 @@ module Carve
 
         style = style_for("thematic_break")
         height = style.delete(:height)
-        target.box(:base, height: height, style: style)
+        target.box(:base, height: height, style: style.merge(anchor_style))
       end
 
       # Nothing drawn yet: the frame cannot tell, since a float or an unmasked
@@ -520,7 +530,7 @@ module Carve
       # Draw the image of a renderer callable as a block. :width/:height are box constructor arguments in HexaPDF,
       # not style properties.
       def rendered_image(img, target, align: nil)
-        style = style_for("image")
+        style = style_for("image").merge(anchor_style)
         style[:align] = align if align
         opts = { style: style }
         opts[:width] = img[:width] if img[:width]
@@ -560,8 +570,9 @@ module Carve
         cell_boxes = resolved.map do |row|
           row.map do |o|
             cell_style = o[:header] ? table_style.merge(header_style) : table_style
-            runs = inline_runs(cell_inlines(o[:cell]), bold: o[:header],
-                               font_family: cell_style[:font])
+            runs = @anchors.within(o[:cell]) do
+              inline_runs(cell_inlines(o[:cell]), bold: o[:header], font_family: cell_style[:font])
+            end
             runs = [{ text: "" }] if runs.empty?
             # :margin belongs to the table box, :cell_padding is our pseudo-prop.
             box_opts = cell_style.except(:margin, :cell_padding, :box)
@@ -692,6 +703,10 @@ module Carve
       end
 
       def emit_inline(node, ctx, out)
+        @anchors.within(node) { draw_inline(node, ctx, out) }
+      end
+
+      def draw_inline(node, ctx, out)
         case node[:type]
         when "text"       then out << run(node[:value].to_s, ctx)
         when "soft_break" then out << run(" ", ctx)
@@ -894,13 +909,32 @@ module Carve
         item[:superscript] = true if ctx[:super]
         item[:subscript] = true if ctx[:sub]
         item.merge!(run_style("highlight")) if ctx[:highlight]
-        if ctx[:link] && !ctx[:link].empty?
-          item[:link] = ctx[:link]
-          item.merge!(run_style("link"))
-        end
+        add_link(item, ctx[:link]) if ctx[:link] && !ctx[:link].empty?
+        item.merge!(anchor_style) unless item[:text].empty?
         font = item[:font] || ctx[:font_family] || base_font
         item[:text] = drawable_text(item[:text], font, fallback: fallback)
         item
+      end
+
+      # A `#id` link jumps inside the PDF. One whose id the document does not
+      # have is drawn as plain text, since a click on it would go nowhere.
+      def add_link(item, href)
+        name = Anchors.fragment(href)
+        return if name && !@anchors.target?(name)
+
+        item.merge!(run_style("link"))
+        name ? (item[:overlays] = [[:link, { dest: Anchors.destination(name) }]]) : item[:link] = href
+      end
+
+      # HexaPDF takes the style of an inline box under its own key.
+      def inline_box_anchor
+        style = anchor_style
+        style.empty? ? {} : { style: style }
+      end
+
+      def anchor_style
+        underlays = @anchors.take
+        underlays ? { underlays: underlays } : {}
       end
 
       # A character the font cannot encode raises inside HexaPDF and loses the
@@ -1052,7 +1086,7 @@ module Carve
             Array(fn[:blocks]).each do |blk|
               if first_para && blk[:type] == "paragraph"
                 runs = [{ text: "#{fn[:number]}. " }] +
-                       inline_runs(blk[:children], font_family: style[:font])
+                       @anchors.within(blk) { inline_runs(blk[:children], font_family: style[:font]) }
                 target.formatted_text(runs, **style)
               else
                 block(blk, target)
@@ -1076,7 +1110,7 @@ module Carve
           spec = { box: [:image, img[:image]],
                    height: img[:height] || 11, valign: :baseline }
           spec[:width] = img[:width] if img[:width]
-          out << spec
+          out << spec.merge(inline_box_anchor)
         else
           out << run(node[:value].to_s, ctx.merge(code: true))
         end
@@ -1085,7 +1119,7 @@ module Carve
       def inline_image(node, ctx, out)
         image = load_image(@images.resolve(node[:src].to_s), node[:src])
         if image
-          out << { box: [:image, image], height: 12, valign: :baseline }
+          out << { box: [:image, image], height: 12, valign: :baseline, **inline_box_anchor }
         else
           alt = node[:alt].to_s
           out << run(alt.empty? ? "[image]" : alt, ctx.merge(italic: true))

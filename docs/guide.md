@@ -10,7 +10,9 @@ Carve source is parsed with [`Carve.parse`](https://github.com/markup-carve/carv
 
 - **Inline** nodes become HexaPDF styled text runs: `*strong*` and `/emphasis/`
   map to bold / italic font variants, `` `code` `` to a monospace font, links to
-  a colored run with a clickable URI overlay.
+  a colored run with a clickable overlay. A link to an id in the same document
+  (`[text](#id)`, `</#id>`) jumps to its place in the PDF, and one to an id the
+  document does not have is drawn as plain text.
 - **Block** nodes map to HexaPDF boxes: headings and paragraphs to text boxes,
   lists to list boxes (ordered / unordered / task), tables to table boxes,
   block quotes / divs / admonitions to styled containers, and images to image
