@@ -119,6 +119,34 @@ renders, not the parse tree, so with `extensions:` set the PDF is drawn from
 that view. An extension node this renderer has no drawing for prints its
 children or its fallback.
 
+### Images
+
+A relative image path resolves against the document's directory with
+`render_from_file`, and against the working directory when you render a String.
+Pass `source_path:` to give a String a directory of its own; `render_ast` takes
+`image_base:` for the same purpose. A path written in an included file is relative
+to the including document too, as in the engine's HTML.
+
+Local images load only from that directory and from `include_root:`. An absolute
+path, `../` or a symlink that leads elsewhere draws the alt text. A warning goes to
+stderr, with the same wording for a missing file. `image_roots:` replaces those directories. Its entries must be
+absolute:
+
+```ruby
+Carve::Hexapdf.render_from_file("report/index.crv",
+                                image_roots: ["/srv/docs/report", "/srv/shared/logos"])
+```
+
+For untrusted documents, pass `image_roots: []` unless they need local images. It
+refuses every local file; `data:` URIs still work.
+
+### Reproducible output
+
+With the `SOURCE_DATE_EPOCH` environment variable set to a Unix timestamp, the PDF
+carries that date and a file ID derived from the document, so two builds with the
+same gem versions and options are identical. A custom TrueType font is the
+exception: HexaPDF writes the current time into the embedded font.
+
 ### Options
 
 | Option | Default | Meaning |
@@ -131,6 +159,7 @@ children or its fallback.
 | `highlight_color` | `"fff3a3"` | Background color for `=highlight=` |
 | `styles` | `nil` | Hierarchical style overrides (see below) |
 | `renderers` | `nil` | Callables that turn math / diagram source into image bytes (see below) |
+| `image_roots` | document directory and `include_root` | Absolute directories local images may load from |
 
 ### Characters the font cannot draw
 
@@ -290,7 +319,8 @@ always produces a PDF:
 - **Math / diagram** fences without a matching `renderers:` callable render
   their source in a monospace run.
 - **Remote image URLs** (`http(s)://`) are shown as alt text - no network
-  fetching. Local files and `data:` URIs are embedded.
+  fetching. `data:` URIs and local files inside the [image roots](#images) are
+  embedded.
 - **Raw HTML** blocks/inlines and **comments** are dropped.
 
 ## Development

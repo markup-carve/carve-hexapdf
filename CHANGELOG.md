@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking
+
+- Local images load only from the document's directory and `include_root:`, or from the working directory when a String is rendered without a `source_path:`. An absolute path, `../` or a symlink that leads elsewhere draws the alt text and prints a warning. Pass `image_roots:` to name other directories, or `image_roots: []` to refuse local files. Rendering untrusted documents before this change could copy any image or PDF the process can read into the output.
+
+### Fixes
+
+- `render_from_file` resolves relative image paths against the document's directory. They resolved against the working directory, so rendering from elsewhere lost the images.
+
+### Improvements
+
+- `SOURCE_DATE_EPOCH` fixes the PDF dates and file ID, so two builds of the same document are identical.
+
 ## [0.2.1] - 2026-12-12
 
 ### Fixes
