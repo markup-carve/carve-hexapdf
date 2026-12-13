@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A block that fits on no page, such as 26 nested quotes, is drawn as plain text with a warning. It stopped the whole render (#96).
 - A math or diagram renderer that returns something other than an image leaves the source in the PDF. A diagram's text was lost, and inline math raised (#96).
 - Percent-encoded `data:` image URIs are decoded (#96).
+- A link to an id in the same document, `[text](#id)` or `</#id>`, jumps to its place in the PDF. It opened `#id` as a web address, which leads nowhere. A link to an id the document does not have is drawn as plain text (#97).
 - A footnote reference without a definition keeps its source spelling instead of vanishing (#96).
 
 ### Improvements
