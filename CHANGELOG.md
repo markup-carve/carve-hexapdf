@@ -7,17 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-13
+
 ### Breaking
 
-- Local images load only from the document's directory and `include_root:`, or from the working directory when a String is rendered without a `source_path:`. An absolute path, `../` or a symlink that leads elsewhere draws the alt text and prints a warning. Pass `image_roots:` to name other directories, or `image_roots: []` to refuse local files. Rendering untrusted documents before this change could copy any image or PDF the process can read into the output.
+- Local images load only from the document's directory and `include_root:`, or from the working directory when a String is rendered without a `source_path:`. An absolute path, `../` or a symlink that leads elsewhere draws the alt text and prints a warning. Pass `image_roots:` to name other directories, or `image_roots: []` to refuse local files. Rendering untrusted documents before this change could copy any image or PDF the process can read into the output (#94).
 
 ### Fixes
 
-- `render_from_file` resolves relative image paths against the document's directory. They resolved against the working directory, so rendering from elsewhere lost the images.
+- `render_from_file` resolves relative image paths against the document's directory. They resolved against the working directory, so rendering from elsewhere lost the images (#94).
+- An image HexaPDF cannot read, such as an SVG or a damaged file, draws its alt text with a warning. It stopped the whole render (#96).
+- A table with header rows only, and one with an empty row, no longer raise (#96).
+- A block that fits on no page, such as 26 nested quotes, is drawn as plain text with a warning. It stopped the whole render (#96).
+- A math or diagram renderer that returns something other than an image leaves the source in the PDF. A diagram's text was lost, and inline math raised (#96).
+- Percent-encoded `data:` image URIs are decoded (#96).
+- A footnote reference without a definition keeps its source spelling instead of vanishing (#96).
 
 ### Improvements
 
-- `SOURCE_DATE_EPOCH` fixes the PDF dates and file ID, so two builds of the same document are identical.
+- `SOURCE_DATE_EPOCH` fixes the PDF dates and file ID, so two builds of the same document are identical (#94).
 
 ## [0.2.1] - 2026-12-12
 

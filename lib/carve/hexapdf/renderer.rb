@@ -74,9 +74,38 @@ module Carve
         @footnote_defs = collect_footnote_defs(doc)
         @footnotes = []
         @footnote_numbers = {}
-        Array(doc[:children]).each { |node| block(node, @c) }
-        render_footnotes(@c)
+        Array(doc[:children]).each { |node| draw(node) { block(node, @c) } }
+        draw({ children: @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } } }) { render_footnotes(@c) }
         @c
+      end
+
+      # HexaPDF raises when a box does not fit on an empty page, and Ruby when
+      # blocks nest too deep. Such a block is drawn as its plain text.
+      def draw(node)
+        yield
+      rescue ::HexaPDF::Error, SystemStackError => e
+        warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
+        text = plain_text(node)
+        return if text.empty?
+
+        font = DEFAULT_PLAIN_FONT
+        @c.text(drawable_text(text, font), font: font, font_size: 10, margin: [0, 0, BLOCK_GAP])
+      end
+
+      DEFAULT_PLAIN_FONT = "Times"
+      private_constant :DEFAULT_PLAIN_FONT
+
+      # Iterative, since the tree may be too deep to recurse into.
+      def plain_text(node)
+        stack = [node]
+        out = +""
+        until stack.empty?
+          item = stack.pop
+          out << (item[:value] || item[:alt] || item[:glyph]).to_s
+          out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
+          %i[caption children title].each { |key| stack.concat(Array(item[key].is_a?(Hash) ? [item[key]] : item[key]).grep(Hash).reverse) }
+        end
+        out.strip
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -193,8 +222,8 @@ module Carve
 
       def code_block(node, target)
         lang = node[:syntax].to_s.downcase
-        if (key = DIAGRAM_LANGS[lang]) && (bytes = call_renderer(key, node[:value].to_s))
-          return image_bytes(bytes, target)
+        if (key = DIAGRAM_LANGS[lang]) && (image = call_renderer(key, node[:value].to_s))
+          return rendered_image(image, target)
         end
 
         content = resolve_nbsp(node[:value]).chomp
@@ -434,9 +463,9 @@ module Carve
       end
 
       def image_block(node, target)
-        io = @images.resolve(node[:src].to_s)
-        if io
-          target.image(io, **style_for("image"))
+        image = load_image(@images.resolve(node[:src].to_s), node[:src])
+        if image
+          target.image(image, **style_for("image"))
         else
           alt = resolve_nbsp(node[:alt])
           alt = "[image: #{node[:src]}]" if alt.empty?
@@ -447,8 +476,8 @@ module Carve
       end
 
       def display_math(node, target)
-        if (bytes = call_renderer(:math, node[:value].to_s, true))
-          return image_bytes(bytes, target, align: :center)
+        if (image = call_renderer(:math, node[:value].to_s, true))
+          return rendered_image(image, target, align: :center)
         end
 
         style = style_for("math", with_box: true)
@@ -479,20 +508,24 @@ module Carve
         composer.canvas.contents.empty?
       end
 
-      # Draw a rendered image ({bytes:, width:, height:} or raw bytes) as a
-      # block image. :width/:height are box constructor arguments in HexaPDF,
+      # The image as a PDF object, or nil with a warning for a file or data: URI
+      # HexaPDF cannot read (SVG, WebP, a damaged file).
+      def load_image(source, src)
+        source && @c.document.images.add(source)
+      rescue StandardError => e
+        warn "carve-hexapdf: image not drawn, #{e.message}: #{src.to_s[0, 80].inspect}"
+        nil
+      end
+
+      # Draw the image of a renderer callable as a block. :width/:height are box constructor arguments in HexaPDF,
       # not style properties.
-      def image_bytes(img, target, align: nil)
-        img = { bytes: img } if img.is_a?(String)
+      def rendered_image(img, target, align: nil)
         style = style_for("image")
         style[:align] = align if align
         opts = { style: style }
         opts[:width] = img[:width] if img[:width]
         opts[:height] = img[:height] if img[:height]
-        target.image(StringIO.new(img[:bytes]), **opts)
-      rescue StandardError
-        # A malformed image must not abort the whole document.
-        nil
+        target.image(img[:image], **opts)
       end
 
       # ---- tables (with row/col spans) -----------------------------------
@@ -514,11 +547,12 @@ module Carve
 
       def table(node, target)
         rows, head_rows = table_rows(node)
-        resolved = resolve_spans(rows)
-        return if resolved.empty?
+        resolved = fill_rows(resolve_spans(rows))
+        return if resolved.empty? || resolved.all?(&:empty?)
 
         # HexaPDF repeats one header row, and not one whose cell spans into the body.
-        header_count = head_rows.positive? && resolved.first.none? { |o| o[:row_span] > 1 } ? 1 : 0
+        # A table of header rows only has no body for it to repeat above.
+        header_count = head_rows.positive? && resolved.size > 1 && resolved.first.none? { |o| o[:row_span] > 1 } ? 1 : 0
         table_style = style_for("table")
         header_style = style_for("table.header")
         columns = column_alignments(node)
@@ -545,7 +579,6 @@ module Carve
 
         header = header_count.positive? ? ->(_t) { [cell_boxes.first] } : nil
         body = header_count.positive? ? cell_boxes[1..] : cell_boxes
-        body = [[{ content: @layout.text_box("") }]] if body.nil? || body.empty?
 
         target.table(body, header: header, margin: table_style[:margin])
         caption = caption_inlines(node[:caption])
@@ -637,6 +670,19 @@ module Carve
         out
       end
 
+      # HexaPDF needs a cell in every column; a CSV table may have short rows.
+      def fill_rows(rows)
+        width = rows.flatten.map { |o| o[:col] + o[:col_span] }.max.to_i
+        taken = rows.map { [] }
+        rows.each_with_index do |row, index|
+          row.each { |o| taken[index, o[:row_span]].each { |cols| cols.concat((o[:col]...o[:col] + o[:col_span]).to_a) } }
+        end
+        rows.each_with_index.map do |row, index|
+          blanks = ((0...width).to_a - taken[index]).map { |col| { cell: {}, header: false, col: col, col_span: 1, row_span: 1 } }
+          (row + blanks).sort_by { |o| o[:col] }
+        end
+      end
+
       # ---- inline flattening ---------------------------------------------
 
       def inline_runs(nodes, **ctx)
@@ -695,8 +741,7 @@ module Carve
         # apart (carve-rb#19). The old name is still accepted: a tree stored by
         # an older version can still be rendered.
         when "footnote_ref", "inline_footnote"
-          number = register_footnote(node)
-          out << run("[#{number}]", ctx.merge(super: true)) if number
+          footnote_reference(node, ctx, out)
         when "citation_group" then out << run(node[:raw].to_s, ctx)
         when "abbreviation"   then out << run(node[:key].to_s, ctx)
         # A cross-reference (`</#id>`). A resolved one carries `href` and draws
@@ -704,8 +749,7 @@ module Carve
         # in its source spelling, as the HTML writer renders it.
         when "xref"
           if node[:namespace] == "footnote"
-            number = register_footnote(node)
-            out << run("[#{number}]", ctx.merge(super: true)) if number
+            footnote_reference(node, ctx, out)
           elsif node[:href].to_s.empty?
             out << run("</##{node[:key]}>", ctx)
           else
@@ -727,6 +771,12 @@ module Carve
         else
           emit_children(node, ctx, out) if node[:children]
         end
+      end
+
+      # A reference without a definition is drawn in its source spelling.
+      def footnote_reference(node, ctx, out)
+        number = register_footnote(node)
+        out << (number ? run("[#{number}]", ctx.merge(super: true)) : run("[^#{node[:key]}]", ctx))
       end
 
       # Canonical glyph per smart-typography kind (Carve spec PART 9 section 8).
@@ -1023,30 +1073,27 @@ module Carve
 
       def inline_math(node, ctx, out)
         if (img = call_renderer(:math, node[:value].to_s, !!node[:display]))
-          spec = { box: [:image, StringIO.new(img[:bytes])],
+          spec = { box: [:image, img[:image]],
                    height: img[:height] || 11, valign: :baseline }
           spec[:width] = img[:width] if img[:width]
           out << spec
         else
           out << run(node[:value].to_s, ctx.merge(code: true))
         end
-      rescue StandardError
-        out << run(node[:value].to_s, ctx.merge(code: true))
       end
 
       def inline_image(node, ctx, out)
-        io = @images.resolve(node[:src].to_s)
-        if io
-          out << { box: [:image, io], height: 12, valign: :baseline }
+        image = load_image(@images.resolve(node[:src].to_s), node[:src])
+        if image
+          out << { box: [:image, image], height: 12, valign: :baseline }
         else
           alt = node[:alt].to_s
           out << run(alt.empty? ? "[image]" : alt, ctx.merge(italic: true))
         end
-      rescue StandardError
-        out << run(node[:alt].to_s.empty? ? "[image]" : node[:alt].to_s, ctx.merge(italic: true))
       end
 
-      # Invoke a renderer callable; returns {bytes:, width:, height:} or nil.
+      # Invoke a renderer callable; returns {image:, width:, height:}, or nil when
+      # there is no callable or its result is not an image HexaPDF can read.
       # Callables may return raw image bytes (String) or a Hash with :bytes
       # plus optional :width / :height (in points) controlling the drawn size,
       # so high-DPI rasters can embed at their intended dimensions.
@@ -1058,7 +1105,9 @@ module Carve
         result = { bytes: result } if result.is_a?(String)
         return nil unless result.is_a?(Hash) && result[:bytes].is_a?(String)
 
-        result
+        image = load_image(StringIO.new(result[:bytes]), "#{key} renderer result")
+        size = result.slice(:width, :height).select { |_, value| value.is_a?(Numeric) && value.positive? }
+        image && { image: image, **size }
       rescue StandardError
         nil
       end

@@ -54,6 +54,7 @@ module Carve
         meta, data = src.split(",", 2)
         return unless data
 
+        data = data.b.gsub(/%(\h\h)/) { $1.hex.chr }
         StringIO.new(meta.include?(";base64") ? data.unpack1("m") : data)
       end
     end

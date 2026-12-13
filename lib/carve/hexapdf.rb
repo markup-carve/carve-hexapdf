@@ -131,7 +131,7 @@ module Carve
       def stamp(document, ast, time)
         document.trailer.info[:CreationDate] = time
         document.trailer.info[:ModDate] = time
-        id = Digest::MD5.digest("#{time.to_i}\0#{JSON.generate(ast)}")
+        id = Digest::MD5.digest("#{time.to_i}\0#{JSON.generate(ast, max_nesting: false)}")
         document.trailer[:ID] = [id, id]
       end
 
@@ -188,7 +188,7 @@ module Carve
         ::Carve.render_with_host(tree: tree,
                                  options: { extensions: Array(extensions).map(&:to_s) },
                                  transforms: [capture])
-        require_tree_v2(JSON.parse(JSON.generate(view), symbolize_names: true))
+        require_tree_v2(JSON.parse(JSON.generate(view, max_nesting: false), symbolize_names: true, max_nesting: false))
       end
 
       # The renderer reads the 0.2 tree. The 0.2.1 engine uses AST contract 3.0;
