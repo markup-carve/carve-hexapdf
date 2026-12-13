@@ -414,7 +414,7 @@ module Carve
       # the panel wrapper adds nothing to it.
       def panel(node, target)
         children = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
-          node[:type] == "table" ? table(node, cont) : captioned(node, cont)
+          @anchors.within(node) { node[:type] == "table" ? table(node, cont) : captioned(node, cont) }
         end
         emit_box(keep_together(children), target)
       end
@@ -1086,7 +1086,7 @@ module Carve
             Array(fn[:blocks]).each do |blk|
               if first_para && blk[:type] == "paragraph"
                 runs = [{ text: "#{fn[:number]}. " }] +
-                       inline_runs(blk[:children], font_family: style[:font])
+                       @anchors.within(blk) { inline_runs(blk[:children], font_family: style[:font]) }
                 target.formatted_text(runs, **style)
               else
                 block(blk, target)

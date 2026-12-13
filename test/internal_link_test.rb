@@ -62,10 +62,20 @@ class InternalLinkTest < Minitest::Test
     assert_includes doc.pages[0].contents, "go"
   end
 
-  # A comment is in the tree and draws nothing.
+  # A raw HTML block is in the tree and draws nothing.
   def test_a_target_that_draws_nothing_leaves_no_dead_link
     doc = draw("[go](#t) [out](https://example.com)\n\n{#t}\n```=html\n<b>x</b>\n```\n")
     assert_equal ["https://example.com"], links(doc)
+    assert_equal draw("go [out](https://example.com)\n").pages[0].contents, doc.pages[0].contents
+  end
+
+  def test_targets_in_footnotes_and_figure_groups_are_placed
+    note = draw("[go](#t) a[^1]\n\n[^1]: {#t}\n    Note.\n")
+    group = draw("[go](#t)\n\n::: figure\n{#t}\n|= a |\n| b |\n^ (a) One\n\n^ Group\n:::\n")
+    [note, group].each do |doc|
+      assert_equal ["t"], links(doc)
+      assert place(doc, "t")
+    end
   end
 
   def test_an_id_outside_ascii_is_found
