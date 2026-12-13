@@ -86,9 +86,8 @@ because resolving it lands on whatever directory the process happens to run in,
 which is not a root anyone chose. The named document has to sit inside the root.
 
 A target that cannot be read leaves the directive drawn as written, and the
-reason goes to stderr. The message does not say whether the file was missing or
-refused by containment: both report `include-unresolved`, so a document cannot
-be used to probe the filesystem. Pass `on_includes:` to take reporting over and
+reason goes to stderr: `include-not-found` for a missing file below the root and
+`include-outside-root` for any target outside it, whether it exists or not. Pass `on_includes:` to take reporting over and
 get the dependency identities with it:
 
 ```ruby
@@ -321,6 +320,10 @@ always produces a PDF:
 - **Remote image URLs** (`http(s)://`) are shown as alt text - no network
   fetching. `data:` URIs and local files inside the [image roots](#images) are
   embedded.
+- **Unreadable images** (SVG, WebP, a damaged file) draw their alt text, with a
+  warning on stderr.
+- **Blocks that fit on no page**, such as very deep nesting, are drawn as plain
+  text, with a warning on stderr.
 - **Raw HTML** blocks/inlines and **comments** are dropped.
 
 ## Development
