@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "image_source"
+
 require "stringio"
 
 require_relative "style_map"
@@ -53,8 +55,10 @@ module Carve
       #   drawn size of high-DPI rasters. Any other return, or a missing key,
       #   degrades the construct to its source.
       def initialize(composer, base_font: nil, code_font: nil,
-                     link_color: nil, highlight_color: nil, styles: nil, renderers: nil)
+                     link_color: nil, highlight_color: nil, styles: nil, renderers: nil,
+                     images: ImageSource.new)
         @c = composer
+        @images = images
         @layout = composer.document.layout
         @styles = StyleMap.new(style_sugar(base_font: base_font, code_font: code_font,
                                            link_color: link_color,
@@ -430,7 +434,7 @@ module Carve
       end
 
       def image_block(node, target)
-        io = resolve_image(node[:src].to_s)
+        io = @images.resolve(node[:src].to_s)
         if io
           target.image(io, **style_for("image"))
         else
@@ -1031,7 +1035,7 @@ module Carve
       end
 
       def inline_image(node, ctx, out)
-        io = resolve_image(node[:src].to_s)
+        io = @images.resolve(node[:src].to_s)
         if io
           out << { box: [:image, io], height: 12, valign: :baseline }
         else
@@ -1040,24 +1044,6 @@ module Carve
         end
       rescue StandardError
         out << run(node[:alt].to_s.empty? ? "[image]" : node[:alt].to_s, ctx.merge(italic: true))
-      end
-
-      # Resolve an image source to something HexaPDF can load: a local file
-      # path, or a decoded +data:+ URI (as a StringIO). Returns nil for remote
-      # URLs or unreadable sources (no network fetching).
-      def resolve_image(src)
-        return nil if src.empty?
-
-        if src.start_with?("data:")
-          meta, data = src.split(",", 2)
-          return nil unless data
-
-          bytes = meta.include?(";base64") ? data.unpack1("m") : data
-          return StringIO.new(bytes)
-        end
-        return src if File.file?(src)
-
-        nil
       end
 
       # Invoke a renderer callable; returns {bytes:, width:, height:} or nil.

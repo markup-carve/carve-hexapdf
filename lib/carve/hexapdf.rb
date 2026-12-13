@@ -2,9 +2,11 @@
 
 require "hexapdf"
 require "carve"
+require "digest"
 require "json"
 
 require_relative "hexapdf/version"
+require_relative "hexapdf/image_source"
 require_relative "hexapdf/style_map"
 require_relative "hexapdf/renderer"
 
@@ -49,12 +51,19 @@ module Carve
       #                 +:bytes+ and optional +:width+/+:height+ (points) to
       #                 control the drawn size; anything else degrades the
       #                 construct to its monospace source.
+      #   image_roots:: absolute directories local images may be read from.
+      #                 Default: the directory of +source_path:+ plus
+      #                 +include_root:+, or the working directory without a
+      #                 +source_path:+. A list replaces the default; +[]+ refuses
+      #                 every local file.
       def render(source, include_root: nil, source_path: nil, extensions: nil,
-                 profile: nil, on_includes: nil, **opts)
+                 profile: nil, on_includes: nil, image_roots: nil, **opts)
         ast = parse_source(source, include_root: include_root, source_path: source_path,
                            extensions: extensions, profile: profile,
                            on_includes: on_includes)
-        render_ast(ast, **opts)
+        image_base = source_path && File.dirname(File.expand_path(source_path))
+        image_roots ||= [image_base, include_root].compact if image_base
+        render_ast(ast, image_base: image_base, image_roots: image_roots, **opts)
       end
 
       # Render the Carve document at +path+, with its <tt>{{ path }}</tt>
@@ -78,14 +87,24 @@ module Carve
 
       # Render an already-parsed Carve AST Hash (see +Carve.parse+) to PDF
       # bytes. Useful when the AST is inspected or transformed before render.
+      #
+      # A relative image path resolves against +image_base:+ (default: the
+      # working directory), and +image_roots:+ defaults to that directory.
       def render_ast(ast, page_size: :A4, margin: 45, base_font: nil,
                      code_font: nil, link_color: nil,
-                     highlight_color: nil, styles: nil, renderers: nil)
+                     highlight_color: nil, styles: nil, renderers: nil,
+                     image_base: nil, image_roots: nil)
+        images = ImageSource.new(base: image_base, roots: image_roots)
+        epoch = source_date_epoch
         composer = ::HexaPDF::Composer.new(page_size: page_size, margin: margin)
         Renderer.new(composer, base_font: base_font, code_font: code_font,
                      link_color: link_color, highlight_color: highlight_color,
-                     styles: styles, renderers: renderers).render_document(expand_snippets(ast))
-        composer.write_to_string
+                     styles: styles, renderers: renderers,
+                     images: images).render_document(expand_snippets(ast))
+        return composer.write_to_string unless epoch
+
+        stamp(composer.document, ast, epoch)
+        composer.write_to_string(update_fields: false)
       end
 
       # Render Carve +source+ and write the PDF to +path+. Returns +path+.
@@ -98,6 +117,23 @@ module Carve
       end
 
       private
+
+      # https://reproducible-builds.org/specs/source-date-epoch/
+      def source_date_epoch
+        value = ENV.fetch("SOURCE_DATE_EPOCH", "")
+        return if value.empty?
+        raise ArgumentError, "SOURCE_DATE_EPOCH must be a whole number of seconds, got #{value.inspect}" unless value.match?(/\A\d{1,11}\z/)
+
+        Time.at(value.to_i).utc
+      end
+
+      # HexaPDF writes the current time and a random file ID by default.
+      def stamp(document, ast, time)
+        document.trailer.info[:CreationDate] = time
+        document.trailer.info[:ModDate] = time
+        id = Digest::MD5.digest("#{time.to_i}\0#{JSON.generate(ast)}")
+        document.trailer[:ID] = [id, id]
+      end
 
       # The AST to draw: expanded when the caller named a root and a document.
       #
