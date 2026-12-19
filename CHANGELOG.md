@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-19
+
+### Improvements
+
+- The test suite runs against carve-lang 0.2.3, the current release of the engine. The dependency range stays `>= 0.2.1, < 0.3.0`, so an install picks up 0.2.3 with no change on your side (#98).
+
 ## [0.2.2] - 2026-12-13
 
 ### Breaking
