@@ -9,11 +9,11 @@ bundle exec rake test
 
 ### Which engine you are testing against
 
-`Gemfile` pins the published `carve-lang` 0.2.1 gem:
+`Gemfile` pins the published `carve-lang` 0.2.3 gem:
 
 ```sh
 bundle exec ruby script/verify_engine_pin.rb
-# carve-lang 0.2.1 from https://rubygems.org/ (Gemfile pins 0.2.1)
+# carve-lang 0.2.3 from https://rubygems.org/ (Gemfile pins 0.2.3)
 ```
 
 The gemspec range is `>= 0.2.1, < 0.3.0`.
