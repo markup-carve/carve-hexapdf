@@ -85,6 +85,27 @@ class FootnotesDirectiveTest < Minitest::Test
     end
   end
 
+  def test_a_long_first_note_starts_below_the_text
+    drawn = pages("A[^a]\n\n#{"Line\n\n" * 20}#{HERE}\n[^a]: NoteA #{"word " * 1500}\n")
+    assert_includes drawn[0], "NoteA"
+    assert_includes drawn[1], "word"
+  end
+
+  def test_a_note_used_only_in_a_note_is_printed
+    source = "A[^a]\n\n[^a]: NoteA[^c] and^[Inline]\n\n[^c]: NoteC\n"
+    assert_equal "A [1] 1. NoteA [2] and [3] 2. NoteC 3. Inline", text(source)
+    assert_equal "A [1] 1. NoteA [2] and [3] 2. NoteC 3. Inline", text("#{source}\n#{HERE}")
+  end
+
+  def test_the_separator_keeps_its_gap_to_the_text
+    rules = [HERE, ""].map do |here|
+      page = document(Carve::Hexapdf.render("A[^a]\n\n#{here}\n#{NOTES}")).pages[0]
+      page.contents.scan(/([\d.]+) ([\d.]+) [\d.]+ [\d.]+ re/).first
+    end
+    refute_nil rules[0]
+    assert_equal rules[1], rules[0]
+  end
+
   def test_the_directive_of_an_included_file_prints_the_notes
     Dir.mktmpdir do |dir|
       File.write("#{dir}/child.crv", "Child[^b]\n\n#{HERE}\n[^b]: NoteB\n")

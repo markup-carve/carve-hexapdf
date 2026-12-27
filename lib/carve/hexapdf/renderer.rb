@@ -1353,20 +1353,44 @@ module Carve
       def render_footnotes(target, directive = nil)
         return if @footnotes.empty?
 
-        first, *others = @footnotes
-        if directive && !page_break?(Array(first[:blocks]).first || {})
-          rest = []
-          group = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
-            footnotes_opener(directive, cont)
-            rest = start_footnote(first, cont)
-          end
-          emit_box(keep_together(group), target)
-          rest.each { |blk| block(blk, target) }
-        else
-          footnotes_opener(directive || {}, target)
-          render_footnote(first, target)
+        directive ? open_notes(directive, @footnotes.first, target) : footnotes_opener({}, target)
+        # Grows while it is walked: a note can hold references to further notes.
+        @footnotes.each_with_index { |fn, index| render_footnote(fn, target) unless directive && index.zero? }
+      end
+
+      # Draws the opener of a directive and its first note, which starts below it.
+      def open_notes(directive, note, target)
+        first = Array(note[:blocks]).first
+        if first && page_break?(first)
+          footnotes_opener(directive, target)
+          return render_footnote(note, target)
         end
-        others.each { |fn| render_footnote(fn, target) }
+
+        # A container drops the margins at its edges.
+        margin = [opener_text?(directive) ? 0 : 14, 0]
+        if first && first[:type] != "paragraph"
+          rest = []
+          group = collect_boxes { |cont| footnotes_opener(directive, cont) && rest = start_footnote(note, cont) }
+          emit_box(keep_together(group, style: { margin: [*margin, 0] }), target)
+          return rest.each { |blk| block(blk, target) }
+        end
+
+        opener = keep_together(collect_boxes { |cont| footnotes_opener(directive, cont) }, style: { margin: [*margin, 6] })
+        line = @layout.formatted_text_box([{ text: "#{note[:number]}. " }], **footnote_style(note))
+        @c.new_page unless room_for?(opener, line)
+        emit_box(opener, target)
+        render_footnote(note, target)
+      end
+
+      def collect_boxes(&) = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout, &)
+
+      # Whether the boxes fit below what the page holds. An empty page is all there is.
+      def room_for?(*boxes)
+        frame = @c.frame.dup
+        @c.page_empty? || boxes.all? do |box|
+          fitted = frame.fit(box)
+          fitted.success? && (frame.remove_area(fitted.mask) || true)
+        end
       end
 
       def footnotes_opener(node, target)
@@ -1381,9 +1405,8 @@ module Carve
 
       # Draws the number and the first block of a note and returns the blocks after it.
       def start_footnote(note, target)
-        style = style_for("footnote")
+        style = footnote_style(note)
         first, *rest = note[:blocks]
-        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && rest.empty? && note.equal?(@footnotes.last)
         runs = [{ text: "#{note[:number]}. " }]
         if note[:inline]
           target.formatted_text(runs + inline_runs(note[:inline], font_family: style[:font]), **style)
@@ -1394,6 +1417,12 @@ module Carve
           with_first_block([first].compact, target) { |cont| cont.formatted_text(runs, **style) }
         end
         rest
+      end
+
+      def footnote_style(note)
+        style = style_for("footnote")
+        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && note.equal?(@footnotes.last)
+        style
       end
 
       # Notes at a directive have text below them.
