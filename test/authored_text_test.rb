@@ -120,4 +120,17 @@ class AuthoredTextTest < Minitest::Test
     ys = strings("::: |\na\n\\\nb\nc\n:::\n").reject { |string, *| string.strip.empty? }.map(&:last)
     assert_in_delta 2 * (ys[1] - ys[2]), ys[0] - ys[1], 1
   end
+
+  def test_an_empty_line_at_the_end_of_a_stanza_keeps_its_height
+    gaps = ["a", "a\n\\"].map do |stanza|
+      ys = strings("::: |\n#{stanza}\n\nb\nc\n:::\n").reject { |string, *| string.strip.empty? }.map(&:last)
+      (ys[0] - ys[1]) / (ys[1] - ys[2])
+    end
+    assert_in_delta 1, gaps[1] - gaps[0], 0.1
+  end
+
+  def test_a_split_word_is_complete_across_pages
+    drawn = lines("```\n#{"    #{'a' * 80}bcd\n" * 70}```\n").join
+    assert_equal [5600, 70, 70, 70], %w[a b c d].map { |letter| drawn.count(letter) }
+  end
 end

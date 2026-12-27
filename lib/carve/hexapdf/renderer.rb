@@ -277,9 +277,11 @@ module Carve
       def line_content(line)
         children = line[:children].dup
         children.pop if children.last[:type] == "hard_break"
+        # HexaPDF gives an empty line no height at the end of a text.
+        children << { type: "non_breaking_space" } if children.empty?
         first, *rest = children
-        first = first.merge(value: keep_indentation(first[:value].to_s, 4)) if first && first[:type] == "text"
-        line.merge(children: [first, *rest].compact)
+        first = first.merge(value: keep_indentation(first[:value].to_s, 4)) if first[:type] == "text"
+        line.merge(children: [first, *rest])
       end
 
       # HexaPDF drops the white space that starts a line, but keeps no-break spaces.
