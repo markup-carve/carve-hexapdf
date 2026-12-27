@@ -253,7 +253,10 @@ delete → strikethrough), **footnotes** (superscript `[n]` markers with the
 bodies collected into a numbered endnote section - inline `^[..]` and
 referenced `[^id]` alike), and **images** - both block and inline, embedded
 from a local file path or a `data:` URI. Task-list checkboxes are drawn in the
-list marker column, so item text and nested lists align like any other list.
+list marker column, so item text and nested lists align like any other list. An
+ordered list keeps its number there and draws the checkbox before the item text.
+A checkbox shows its own mark (`[x]`, `[/]`, `[?]`), and an item without one keeps
+its list marker. Code blocks and line blocks keep their indentation.
 A thematic break with the class `page-break` (`{.page-break}` on the line above
 `***`) starts a new page and draws no bar; inside a container it draws nothing.
 
