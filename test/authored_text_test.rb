@@ -130,7 +130,10 @@ class AuthoredTextTest < Minitest::Test
   end
 
   def test_a_split_word_is_complete_across_pages
-    drawn = lines("```\n#{"    #{'a' * 80}bcd\n" * 70}```\n").join
-    assert_equal [5600, 70, 70, 70], %w[a b c d].map { |letter| drawn.count(letter) }
+    source = "```\n#{"    #{'a' * 90}bcd\n" * 70}```\n"
+    pages = HexaPDF::Document.new(io: StringIO.new(Carve::Hexapdf.render(source))).pages.count
+    assert_equal 2, pages
+    drawn = lines(source).join
+    assert_equal [6300, 70, 70, 70], %w[a b c d].map { |letter| drawn.count(letter) }
   end
 end
