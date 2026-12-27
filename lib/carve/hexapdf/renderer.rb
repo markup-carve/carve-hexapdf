@@ -967,7 +967,10 @@ module Carve
       # have is drawn as plain text, since a click on it would go nowhere.
       def add_link(item, href)
         layer = link_layer(href)
-        item.merge!(run_style("link")).merge!(overlays: [layer]) if layer
+        return unless layer
+
+        item.merge!(run_style("link"))
+        layer.last.key?(:uri) ? item[:link] = href : item[:overlays] = [layer]
       end
 
       def link_layer(href)

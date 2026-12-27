@@ -26,7 +26,7 @@ module Carve
       def include_option(name, value)
         case value
         when true then "@#{name}"
-        when Array then "@#{name}:#{quoted(value.join(','))}"
+        when Array then "@#{name}:\"#{value.map { |part| escaped(part.to_s, /["\\,]/) }.join(',')}\""
         else "@#{name}:#{quoted_if(value.to_s, /[ \t@}]|\A["']/)}"
         end
       end
@@ -48,7 +48,11 @@ module Carve
       end
 
       def quoted(text)
-        "\"#{text.gsub(/["\\]/) { |char| "\\#{char}" }}\""
+        "\"#{escaped(text, /["\\]/)}\""
+      end
+
+      def escaped(text, pattern)
+        text.gsub(pattern) { |char| "\\#{char}" }
       end
     end
   end

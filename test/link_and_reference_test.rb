@@ -63,6 +63,13 @@ class LinkAndReferenceTest < Minitest::Test
     assert_equal ["https://a.org"], links("[$`x`](https://a.org)\n", renderers: { math: math })
   end
 
+  def test_an_overlay_of_the_link_style_is_drawn
+    drawn = 0
+    styles = { "link" => { overlays: [->(*) { drawn += 1 }] } }
+    assert_equal ["https://a.org"], links("[a](https://a.org)\n", styles: styles)
+    assert_equal 1, drawn
+  end
+
   def test_an_email_autolink_hides_its_scheme
     assert_equal "Contact a@b.org.", text("Contact <a@b.org>.\n")
     assert_equal ["mailto:a@b.org"], links("Contact <a@b.org>.\n")
@@ -88,6 +95,7 @@ class LinkAndReferenceTest < Minitest::Test
       '{{ "a b.txt" @code:ruby }}', "{{ a.crv #sec @shift:auto }}", "{{ a.crv @lines:1-3 @shift:-1 @foo:\"x y\" @bar }}",
       '{{ a.csv @code @rows:2-3 @cols:"a,b c" }}', '{{ "a\"b\\\\ c.crv" @region:x }}', '{{ a.crv @cols:"a,,b" }}',
       '{{ a.csv @cols:"a,\"b\",c\\\\d" @code:csv }}',
+      '{{ data.csv @cols:"last\\,first,age" }}',
     ].each { |source| assert_equal html_text("#{source}\n"), text("#{source}\n"), source }
   end
 
