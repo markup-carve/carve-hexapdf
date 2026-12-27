@@ -336,6 +336,8 @@ always produces a PDF:
   warning on stderr.
 - **Blocks that fit on no page**, such as very deep nesting, are drawn as plain
   text, with a warning on stderr.
+- **Code block titles** (```` ```js "app.js" ````) are not drawn. A caption
+  (`^ app.js` after the block) is.
 - **Raw HTML** blocks/inlines and **comments** are dropped.
 
 ## Development
