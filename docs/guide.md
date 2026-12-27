@@ -161,7 +161,7 @@ exception: HexaPDF writes the current time into the embedded font.
 | `base_font` | `"Times"` | Proportional font family |
 | `code_font` | `"Courier"` | Monospace font family |
 | `link_color` | `"hp-blue"` | Fill color for links |
-| `highlight_color` | `"fff3a3"` | Background color for `=highlight=` |
+| `highlight_color` | `"fff3a3"` | Background color for `{=highlight=}` |
 | `styles` | `nil` | Hierarchical style overrides (see below) |
 | `renderers` | `nil` | Callables that turn math / diagram source into image bytes (see below) |
 | `image_roots` | document directory and `include_root` | Absolute directories local images may load from |

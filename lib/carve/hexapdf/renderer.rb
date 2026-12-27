@@ -188,6 +188,7 @@ module Carve
         when "thematic_break"   then thematic_break(node, target)
         when "div"              then div(node, target)
         when "admonition"       then admonition(node, target)
+        when "directive"        then directive(node, target)
         when "definition_list"  then definition_list(node, target)
         when "figure_group"     then figure_group(node, target)
         when "line_block"       then line_block(node, target)
@@ -385,14 +386,32 @@ module Carve
         end
       end
 
-      # A div's quoted title (C2-B-120) is drawn before its body.
       def div(node, target)
-        title = Array(node[:title])
-        return container_of(node[:children], target) if title.empty?
+        return container_of(node[:children], target) unless opener_text?(node)
 
         target.container(style: { margin: [0, 0, BLOCK_GAP] }) do |cont|
-          cont.formatted_text(inline_runs(title, bold: true), margin: [0, 0, 2])
+          opener_text(node[:title], node[:groupLabel], cont, margin: [0, 0, 2])
           Array(node[:children]).each { |ch| block(ch, cont) }
+        end
+      end
+
+      # A directive places nothing here and is drawn as a div (C2-H-158).
+      def directive(node, target)
+        return div(node, target) if opener_text?(node)
+
+        Array(node[:children]).each { |ch| block(ch, target) }
+      end
+
+      def opener_text?(node)
+        Array(node[:title]).any? || !node[:groupLabel].to_s.empty?
+      end
+
+      # The quoted title and the bracket label of an opener, before the body
+      # (C2-H-154, C2-H-157).
+      def opener_text(title, label, target, font_family: nil, **style)
+        label = label.to_s.empty? ? [] : [{ type: "text", value: label.to_s }]
+        [Array(title), label].reject(&:empty?).each do |inlines|
+          target.formatted_text(inline_runs(inlines, bold: true, font_family: font_family), **style)
         end
       end
 
@@ -408,8 +427,7 @@ module Carve
         style = style_for(key, with_box: true)
         target.container(style: style[:box]) do |cont|
           title = node[:title] && !node[:title].empty? ? node[:title] : [{ type: "text", value: node[:kind].to_s.capitalize }]
-          cont.formatted_text(inline_runs(title, bold: true, font_family: style[:font]),
-                              margin: style[:title_margin])
+          opener_text(title, node[:groupLabel], cont, font_family: style[:font], margin: style[:title_margin])
           Array(node[:children]).each { |ch| block(ch, cont) }
         end
       end
@@ -1061,12 +1079,23 @@ module Carve
         item[:strikeout] = true if ctx[:strike]
         item[:superscript] = true if ctx[:super]
         item[:subscript] = true if ctx[:sub]
-        item.merge!(run_style("highlight")) if ctx[:highlight]
+        highlight(item) if ctx[:highlight]
         add_link(item, ctx[:link]) if ctx[:link] && !ctx[:link].empty?
-        item.merge!(anchor_style) unless item[:text].empty?
+        item.merge!(anchor_style) { |_, own, anchor| own + anchor } unless item[:text].empty?
         font = item[:font] || ctx[:font_family] || base_font
         item[:text] = drawable_text(item[:text], font, fallback: fallback)
         item
+      end
+
+      # HexaPDF draws a background for boxes only, so the run gets it as an underlay.
+      def highlight(item)
+        style = run_style("highlight")
+        color = style[:background_color]
+        item.merge!(style.except(:background_color))
+        return unless color
+
+        background = ->(canvas, text) { canvas.fill_color(color).rectangle(0, 0, text.width, text.height).fill }
+        item[:underlays] = [background, *item[:underlays]]
       end
 
       # A `#id` link jumps inside the PDF. One whose id the document does not
@@ -1245,17 +1274,15 @@ module Carve
                    inline_runs(fn[:inline], font_family: style[:font])
             target.formatted_text(runs, **style)
           else
-            first_para = true
-            Array(fn[:blocks]).each do |blk|
-              if first_para && blk[:type] == "paragraph"
-                runs = [{ text: "#{fn[:number]}. " }] +
-                       @anchors.within(blk) { inline_runs(blk[:children], font_family: style[:font]) }
-                target.formatted_text(runs, **style)
-              else
-                block(blk, target)
-              end
-              first_para = false
+            first, *rest = fn[:blocks]
+            runs = [{ text: "#{fn[:number]}. " }]
+            if first && first[:type] == "paragraph"
+              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
+            else
+              rest.unshift(first) if first
             end
+            target.formatted_text(runs, **style)
+            rest.each { |blk| block(blk, target) }
           end
         end
       end
