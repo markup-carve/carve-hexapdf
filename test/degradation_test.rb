@@ -131,6 +131,22 @@ class DegradationTest < Minitest::Test
     assert_equal "base(over)", fallback([{ type: "ruby", pairs: [{ base: [base], annotation: [word.("over")] }] }])
   end
 
+  def test_the_plain_text_drops_comments_and_keeps_a_bare_link
+    hidden = [{ type: "critic_comment", value: "secret" }, { type: "raw_inline", format: "html", value: "<b>" }]
+    link = { type: "link", href: "https://a.org", children: [] }
+    assert_equal "(https://a.org)", fallback([*hidden, { type: "ruby", pairs: [{ base: hidden, annotation: [link] }] }])
+  end
+
+  def test_the_plain_text_of_endnotes_keeps_references
+    source = "a[^a]\n\n[^a]: see [^missing] and [^a] now\n"
+    text = nil
+    capture_io do
+      bytes = Carve::Hexapdf.render(source, styles: { "footnote" => { font_size: 900 } })
+      text = HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map { |page| decoded(page) }.join
+    end
+    assert_includes text, "see [^missing] and [1] now"
+  end
+
   PAGE_BREAK = { type: "thematic_break", attrs: { classes: ["page-break"] } }.freeze
 
   def section_pages(*children, **opts)

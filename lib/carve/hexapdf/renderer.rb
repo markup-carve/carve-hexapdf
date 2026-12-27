@@ -115,12 +115,14 @@ module Carve
         out = +""
         until stack.empty?
           item = stack.pop
-          next if numbered && item[:type] == "footnote"
+          next if Anchors::UNDRAWN.include?(item[:type]) || (numbered && item[:type] == "footnote")
 
           if PLAIN_INLINES.include?(item[:type]) || (note_reference?(item) ? numbered : item[:type] == "xref")
             out << inline_runs([item]).map { |part| part[:text] }.join
             next
           end
+          out << unnumbered_reference(item) if note_reference?(item) && item[:key]
+          out << item[:href].to_s if item[:type] == "link" && Array(item[:children]).empty?
           out << (item[:value] || item[:alt] || item[:glyph]).to_s
           out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
           stack.concat(plain_parts(item).reverse)
@@ -130,6 +132,11 @@ module Carve
 
       def note_reference?(node)
         %w[footnote_ref inline_footnote].include?(node[:type]) || (node[:type] == "xref" && node[:namespace] == "footnote")
+      end
+
+      def unnumbered_reference(node)
+        number = @footnote_numbers[node[:key].to_s]
+        number ? "[#{number}]" : "[^#{node[:key]}]"
       end
 
       def plain_parts(node)
