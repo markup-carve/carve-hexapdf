@@ -19,7 +19,9 @@ Carve source is parsed with [`Carve.parse`](https://github.com/markup-carve/carv
   block quotes / divs / admonitions to styled containers, and images to image
   boxes. Table cells keep their horizontal alignment (`|={>}` right, `|={~}`
   center, `|={<}` left), from the cell or from its column's header; vertical
-  alignment is not drawn.
+  alignment is not drawn. `{widths="20,80"}` sets the column widths, each at
+  least 7% of the table. A table that continues on another page repeats its first
+  header row.
 
 ## Install
 
