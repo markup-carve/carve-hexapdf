@@ -6,6 +6,7 @@ require_relative "image_source"
 require "stringio"
 
 require_relative "anchors"
+require_relative "source_text"
 require_relative "style_map"
 
 module Carve
@@ -393,7 +394,7 @@ module Carve
         if node[:children]
           Array(node[:children]).each { |ch| block(ch, target) }
         else
-          emit_paragraph([{ type: "text", value: "{{ #{node[:path]} }}" }], target)
+          emit_paragraph([{ type: "text", value: SourceText.include_directive(node) }], target)
         end
       end
 
@@ -506,6 +507,8 @@ module Carve
       end
 
       def image_block(node, target)
+        return emit_paragraph([node], target) if unresolved_reference?(node)
+
         image = load_image(@images.resolve(node[:src].to_s), node[:src])
         if image
           target.image(image, **style_for("image"), **anchor_style)
@@ -754,13 +757,17 @@ module Carve
         when "code"       then out << run(node[:value].to_s, ctx.merge(code: true))
         when "math"       then inline_math(node, ctx, out)
         when "link"
-          lctx = ctx.merge(link: node[:href].to_s)
-          if node[:children] && !node[:children].empty?
+          lctx = link_ctx(ctx, node)
+          if unresolved_reference?(node)
+            out << run("[", ctx)
+            emit_children(node, ctx, out)
+            out << run("]#{SourceText.reference_suffix(node)}", ctx)
+          elsif node[:children] && !node[:children].empty?
             node[:children].each { |c| emit_inline(c, lctx, out) }
           else
             out << run(node[:href].to_s, lctx)
           end
-        when "autolink" then out << run(node[:href].to_s, ctx.merge(link: node[:href].to_s))
+        when "autolink" then out << run((node[:text] || node[:href]).to_s, link_ctx(ctx, node))
         when "image"    then inline_image(node, ctx, out)
         # `symbol` is what `:name:` publishes now; `emoji` was its name before
         # the rename and is still accepted, the same way the footnote arm below
@@ -798,7 +805,7 @@ module Carve
           elsif node[:href].to_s.empty?
             out << run("</##{node[:key]}>", ctx)
           else
-            out << run(node[:key].to_s, ctx.merge(link: node[:href].to_s))
+            out << run(node[:key].to_s, link_ctx(ctx, node))
           end
         when "insert" then emit_children(node, ctx.merge(underline: true), out)
         when "delete" then emit_children(node, ctx.merge(strike: true), out)
@@ -816,6 +823,16 @@ module Carve
         else
           emit_children(node, ctx, out) if node[:children]
         end
+      end
+
+      # A link inside link text is unwrapped (C2-A-111), so the outer one stays.
+      def link_ctx(ctx, node)
+        ctx[:link] ? ctx : ctx.merge(link: node[:href].to_s)
+      end
+
+      # A missing destination is unresolved, an empty one is not (C2-A-107).
+      def unresolved_reference?(node)
+        node[:refForm] && node[node[:type] == "image" ? :src : :href].nil?
       end
 
       # A reference without a definition is drawn in its source spelling.
@@ -949,16 +966,26 @@ module Carve
       # A `#id` link jumps inside the PDF. One whose id the document does not
       # have is drawn as plain text, since a click on it would go nowhere.
       def add_link(item, href)
-        name = Anchors.fragment(href)
-        return if name && !@anchors.target?(name)
+        layer = link_layer(href)
+        return unless layer
 
         item.merge!(run_style("link"))
-        name ? (item[:overlays] = [[:link, { dest: Anchors.destination(name) }]]) : item[:link] = href
+        # A new array, since HexaPDF adds to the one the style shares.
+        item[:overlays] = [*item[:overlays], layer]
+      end
+
+      def link_layer(href)
+        name = Anchors.fragment(href)
+        return [:link, { uri: href }] unless name
+
+        [:link, { dest: Anchors.destination(name) }] if @anchors.target?(name)
       end
 
       # HexaPDF takes the style of an inline box under its own key.
-      def inline_box_anchor
+      def inline_box_style(ctx)
         style = anchor_style
+        layer = link_layer(ctx[:link]) unless ctx[:link].to_s.empty?
+        style = style.merge(overlays: [layer]) if layer
         style.empty? ? {} : { style: style }
       end
 
@@ -1140,16 +1167,18 @@ module Carve
           spec = { box: [:image, img[:image]],
                    height: img[:height] || 11, valign: :baseline }
           spec[:width] = img[:width] if img[:width]
-          out << spec.merge(inline_box_anchor)
+          out << spec.merge(inline_box_style(ctx))
         else
           out << run(node[:value].to_s, ctx.merge(code: true))
         end
       end
 
       def inline_image(node, ctx, out)
+        return out << run("![#{node[:alt]}]#{SourceText.reference_suffix(node)}", ctx) if unresolved_reference?(node)
+
         image = load_image(@images.resolve(node[:src].to_s), node[:src])
         if image
-          out << { box: [:image, image], height: 12, valign: :baseline, **inline_box_anchor }
+          out << { box: [:image, image], height: 12, valign: :baseline, **inline_box_style(ctx) }
         else
           alt = node[:alt].to_s
           out << run(alt.empty? ? "[image]" : alt, ctx.merge(italic: true))
