@@ -158,7 +158,8 @@ module Carve
       def plain_parts(node)
         body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
         ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
-        [node[:title], body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
+        label = { value: " #{node[:groupLabel]} " } if node[:groupLabel]
+        [node[:title], label, body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -188,6 +189,7 @@ module Carve
         when "thematic_break"   then thematic_break(node, target)
         when "div"              then div(node, target)
         when "admonition"       then admonition(node, target)
+        when "directive"        then directive(node, target)
         when "definition_list"  then definition_list(node, target)
         when "figure_group"     then figure_group(node, target)
         when "line_block"       then line_block(node, target)
@@ -385,14 +387,60 @@ module Carve
         end
       end
 
-      # A div's quoted title (C2-B-120) is drawn before its body.
       def div(node, target)
-        title = Array(node[:title])
-        return container_of(node[:children], target) if title.empty?
+        return container_of(node[:children], target) unless opener_text?(node)
 
         target.container(style: { margin: [0, 0, BLOCK_GAP] }) do |cont|
-          cont.formatted_text(inline_runs(title, bold: true), margin: [0, 0, 2])
+          opener_text(node[:title], node[:groupLabel], cont, margin: [0, 0, 2])
           Array(node[:children]).each { |ch| block(ch, cont) }
+        end
+      end
+
+      # A directive places nothing here and is drawn as a div (C2-H-158), without
+      # a container, since a page break in its body needs the page.
+      def directive(node, target)
+        return Array(node[:children]).each { |ch| block(ch, target) } unless opener_text?(node)
+
+        with_first_block(node[:children], target) do |cont|
+          opener_text(node[:title], node[:groupLabel], cont, margin: [0, 0, 2])
+        end
+      end
+
+      # Whether the block may start a page, which works outside a box only.
+      def page_break?(node)
+        return Array(node[:children]).any? { |child| page_break?(child) } unless node[:type] == "thematic_break"
+
+        attrs = node[:attrs]
+        attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
+      end
+
+      # Draws what the caller yields and then the blocks, the first of them on
+      # the same page if it has room there.
+      def with_first_block(blocks, target)
+        first, *rest = blocks
+        if first.nil? || page_break?(first)
+          yield target
+          return Array(blocks).each { |blk| block(blk, target) }
+        end
+
+        group = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
+          yield cont
+          block(first, cont)
+        end
+        emit_box(keep_together(group), target)
+        rest.each { |blk| block(blk, target) }
+      end
+
+      def opener_text?(node)
+        Array(node[:title]).any? || !node[:groupLabel].to_s.empty?
+      end
+
+      # The quoted title and the bracket label of an opener, before the body
+      # (C2-H-154, C2-H-157).
+      def opener_text(title, label, target, font_family: nil, **style)
+        label = label.to_s.empty? ? [] : [{ type: "text", value: label.to_s }]
+        [Array(title), label].reject(&:empty?).each do |inlines|
+          target.formatted_text(inline_runs(inlines, bold: true, font_family: font_family), **style)
         end
       end
 
@@ -408,8 +456,7 @@ module Carve
         style = style_for(key, with_box: true)
         target.container(style: style[:box]) do |cont|
           title = node[:title] && !node[:title].empty? ? node[:title] : [{ type: "text", value: node[:kind].to_s.capitalize }]
-          cont.formatted_text(inline_runs(title, bold: true, font_family: style[:font]),
-                              margin: style[:title_margin])
+          opener_text(title, node[:groupLabel], cont, font_family: style[:font], margin: style[:title_margin])
           Array(node[:children]).each { |ch| block(ch, cont) }
         end
       end
@@ -561,7 +608,7 @@ module Carve
       def fits_on_a_page?(box)
         width = @c.frame.width
         height = @c.frame.height
-        box.fit(width, height, ::HexaPDF::Layout::Frame.new(0, 0, width, height)).success?
+        box.fit(width, height, ::HexaPDF::Layout::Frame.new(0, 0, width, height, context: @c.frame.context)).success?
       rescue StandardError
         false
       end
@@ -603,8 +650,7 @@ module Carve
       # the composer can start a page; inside a container the break draws
       # nothing, and on a page with nothing on it yet it adds no blank page.
       def thematic_break(node, target)
-        attrs = node[:attrs]
-        if attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
+        if page_break?(node)
           target.new_page if target.respond_to?(:new_page) && !target.page_empty?
           return
         end
@@ -1061,12 +1107,26 @@ module Carve
         item[:strikeout] = true if ctx[:strike]
         item[:superscript] = true if ctx[:super]
         item[:subscript] = true if ctx[:sub]
-        item.merge!(run_style("highlight")) if ctx[:highlight]
+        highlight(item) if ctx[:highlight]
         add_link(item, ctx[:link]) if ctx[:link] && !ctx[:link].empty?
-        item.merge!(anchor_style) unless item[:text].empty?
+        item.merge!(anchor_style) { |_, own, anchor| own + anchor } unless item[:text].empty?
         font = item[:font] || ctx[:font_family] || base_font
         item[:text] = drawable_text(item[:text], font, fallback: fallback)
         item
+      end
+
+      # HexaPDF draws a background for boxes only, so the run gets it as an underlay.
+      def highlight(item)
+        style = run_style("highlight")
+        color = style[:background_color]
+        item.merge!(style.except(:background_color))
+        return unless color
+
+        alpha = style[:background_alpha] || 1
+        background = lambda do |canvas, text|
+          canvas.opacity(fill_alpha: alpha).fill_color(color).rectangle(0, 0, text.width, text.y_max - text.y_min).fill
+        end
+        item[:underlays] = [background, *item[:underlays]]
       end
 
       # A `#id` link jumps inside the PDF. One whose id the document does not
@@ -1075,7 +1135,7 @@ module Carve
         layer = link_layer(href)
         return unless layer
 
-        item.merge!(run_style("link"))
+        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? Array(own) | Array(link) : link }
         # A new array, since HexaPDF adds to the one the style shares.
         item[:overlays] = [*item[:overlays], layer]
       end
@@ -1245,16 +1305,14 @@ module Carve
                    inline_runs(fn[:inline], font_family: style[:font])
             target.formatted_text(runs, **style)
           else
-            first_para = true
-            Array(fn[:blocks]).each do |blk|
-              if first_para && blk[:type] == "paragraph"
-                runs = [{ text: "#{fn[:number]}. " }] +
-                       @anchors.within(blk) { inline_runs(blk[:children], font_family: style[:font]) }
-                target.formatted_text(runs, **style)
-              else
-                block(blk, target)
-              end
-              first_para = false
+            first, *rest = fn[:blocks]
+            runs = [{ text: "#{fn[:number]}. " }]
+            if first && first[:type] == "paragraph"
+              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
+              target.formatted_text(runs, **style)
+              rest.each { |blk| block(blk, target) }
+            else
+              with_first_block(fn[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
             end
           end
         end
