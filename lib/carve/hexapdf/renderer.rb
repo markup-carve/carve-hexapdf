@@ -275,10 +275,11 @@ module Carve
       end
 
       def line_content(line)
-        first, *rest = line[:children]
-        first = first.merge(value: keep_indentation(first[:value].to_s, 4)) if first[:type] == "text"
-        rest.pop if rest.last && rest.last[:type] == "hard_break"
-        line.merge(children: [first, *rest])
+        children = line[:children].dup
+        children.pop if children.last[:type] == "hard_break"
+        first, *rest = children
+        first = first.merge(value: keep_indentation(first[:value].to_s, 4)) if first && first[:type] == "text"
+        line.merge(children: [first, *rest].compact)
       end
 
       # HexaPDF drops the white space that starts a line, but keeps no-break spaces.
@@ -299,7 +300,7 @@ module Carve
         style = style_for("code.block", inherited_font: true, with_box: true)
         box = style.delete(:box)
         target.text(drawable_text(indented, style[:font] || code_font, fallback: content), **style, **anchor_style,
-                    box_style: { text_line_wrapping_algorithm: LineWrapping, **box })
+                    box_style: box && { text_line_wrapping_algorithm: LineWrapping, **box })
       end
 
       def list(node, target)
@@ -312,6 +313,9 @@ module Carve
         ordered = marker_info[:kind] == "ordered"
         tasks = items.map { |it| "[#{it[:task][:mark].to_s.downcase.ljust(1)}]" if it[:task] }
         start = marker_info[:start] || 1
+        if ordered
+          style[:content_indentation] = [style[:content_indentation] || 20, number_width(start + items.size - 1)].max
+        end
         marker = if ordered
                    :decimal
                  elsif tasks.any?
@@ -341,6 +345,12 @@ module Carve
             end
           end
         end
+      end
+
+      # The marker column HexaPDF needs to keep a list number on one line: its
+      # own marker font size and right padding, and room for rounding.
+      def number_width(number)
+        @layout.text_fragments("#{number}.", font_size: 10).sum(&:width) + 5.1
       end
 
       # The marker column of an ordered task holds its number (C2-H-032).

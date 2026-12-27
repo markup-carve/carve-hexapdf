@@ -48,6 +48,22 @@ class AuthoredTextTest < Minitest::Test
     assert_equal %w[a call(b) c], lines("```\na\n#{' ' * 200}call(b)\nc\n```\n").map(&:strip).reject(&:empty?)
   end
 
+  def test_a_long_word_keeps_its_indentation
+    drawn = lines("```\nx\n    #{'a' * 90}\n    #{'b' * 300}\n```\n")
+    assert_equal ["x", "    a", "a", "    b", "b"], drawn.map(&:squeeze).map { |l| l.sub(/\A +/, "    ") }.chunk_while { |a, b| a == b }.map(&:first)
+    assert_equal [90, 300], %w[a b].map { |letter| drawn.join.count(letter) }
+  end
+
+  def test_a_code_block_without_a_box
+    bytes = Carve::Hexapdf.render("```\n  a\n```\n", styles: { "code.block" => { box: nil } })
+    assert_operator bytes.bytesize, :>, 0
+  end
+
+  def test_a_list_number_stays_on_one_line
+    assert_equal ["99.[ ] a", "100.[x] b"], lines("99. [ ] a\n100. [x] b\n")
+    assert_equal ["10000.a", "10001.b"], lines("10000. a\n10001. b\n")
+  end
+
   def test_a_task_shows_its_own_mark
     assert_equal ["[ ]a", "[x]b", "[x]c", "[_]d", "[/]e", "[!]f", "[-]g", "[>]h", "[?]i"],
                  lines("- [ ] a\n- [x] b\n- [X] c\n- [_] d\n- [/] e\n- [!] f\n- [-] g\n- [>] h\n- [?] i\n")
@@ -98,5 +114,10 @@ class AuthoredTextTest < Minitest::Test
     one, two, _, three, four = drawn.map(&:last)
     assert_in_delta one - two, two - three, 1
     assert_operator three - four, :>, one - two + 5
+  end
+
+  def test_a_line_with_only_a_hard_break_is_one_empty_line
+    ys = strings("::: |\na\n\\\nb\nc\n:::\n").reject { |string, *| string.strip.empty? }.map(&:last)
+    assert_in_delta 2 * (ys[1] - ys[2]), ys[0] - ys[1], 1
   end
 end
