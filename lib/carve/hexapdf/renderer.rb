@@ -89,18 +89,31 @@ module Carve
 
       # HexaPDF raises when a box does not fit on an empty page, and Ruby when
       # blocks nest too deep. Such a block is drawn as its plain text.
+      # Column widths can make a block fail that has room without them.
       def draw(node, &)
         noted = @footnotes.size
+        @widths_used = false
         @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
-        warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
         @footnotes.slice!(noted..)
         @footnote_numbers.delete_if { |_, number| number > noted }
+        if @widths_used && !@ignore_widths && !@c.placed && e.is_a?(::HexaPDF::Error)
+          return without_widths { draw(node, &) }
+        end
+
+        warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
         text = plain_text(node)
         return if text.empty?
 
         font = DEFAULT_PLAIN_FONT
         @c.text(drawable_text(text, font), font: font, font_size: 10, margin: [0, 0, BLOCK_GAP])
+      end
+
+      def without_widths
+        @ignore_widths = true
+        yield
+      ensure
+        @ignore_widths = false
       end
 
       DEFAULT_PLAIN_FONT = "Times"
@@ -653,37 +666,76 @@ module Carve
         header_style = style_for("table.header")
         columns = column_alignments(node)
 
-        cell_boxes = resolved.map do |row|
-          row.map do |o|
-            cell_style = o[:header] ? table_style.merge(header_style) : table_style
-            runs = @anchors.within(o[:cell]) do
-              inline_runs(cell_inlines(o[:cell]), bold: o[:header], font_family: cell_style[:font])
-            end
-            runs = [{ text: "" }] if runs.empty?
-            # :margin belongs to the table box, :cell_padding is our pseudo-prop.
-            box_opts = cell_style.except(:margin, :cell_padding, :box)
-            box_opts[:padding] = cell_style[:cell_padding]
-            column = columns[o[:col]] || {}
-            align = o[:cell][:align] || column[:align]
-            box_opts[:text_align] = CELL_ALIGN[align] if CELL_ALIGN.key?(align)
-            box = @layout.formatted_text_box(runs, **box_opts)
-            hash = { content: box }
-            hash[:col_span] = o[:col_span] if o[:col_span] > 1
-            hash[:row_span] = o[:row_span] if o[:row_span] > 1
-            hash
-          end
+        cell_boxes = rows.zip(resolved).map do |row_node, row|
+          @anchors.within(row_node) { row.map { |o| table_cell(o, table_style, header_style, columns) } }
         end
 
-        header = header_count.positive? ? ->(_t) { [cell_boxes.first] } : nil
+        # HexaPDF asks for the header on every page and empties the hashes it gets.
+        header = header_count.positive? ? ->(_t) { [cell_boxes.first.map(&:dup)] } : nil
         body = header_count.positive? ? cell_boxes[1..] : cell_boxes
 
-        target.table(body, header: header, margin: table_style[:margin])
+        # A cell of fixed height can fail in a narrow column when it is drawn, too late to go back.
+        widths = column_widths(node, resolved) unless table_style[:height] || header_style[:height]
+        target.table(body, header: header, column_widths: widths, margin: table_style[:margin])
         caption = caption_inlines(node[:caption])
         return if caption.empty?
 
         style = text_style("table.caption")
         target.formatted_text(inline_runs(caption, italic: true, font_family: style[:font]), **style)
       end
+
+      def table_cell(origin, table_style, header_style, columns)
+        cell_style = origin[:header] ? table_style.merge(header_style) : table_style
+        runs = @anchors.within(origin[:cell]) do
+          inline_runs(cell_inlines(origin[:cell]), bold: origin[:header], font_family: cell_style[:font])
+        end
+        runs = [{ text: "" }] if runs.empty?
+        # :margin belongs to the table box, :cell_padding is our pseudo-prop.
+        box_opts = cell_style.except(:margin, :cell_padding, :box)
+        box_opts[:padding] = cell_style[:cell_padding]
+        column = columns[origin[:col]] || {}
+        align = origin[:cell][:align] || column[:align]
+        box_opts[:text_align] = CELL_ALIGN[align] if CELL_ALIGN.key?(align)
+        hash = { content: @layout.formatted_text_box(runs, **box_opts) }
+        hash[:col_span] = origin[:col_span] if origin[:col_span] > 1
+        hash[:row_span] = origin[:row_span] if origin[:row_span] > 1
+        hash
+      end
+
+      # A width is a share of the table width (C2-B-212), which HexaPDF takes as
+      # a negative number. Columns without one split what is left.
+      def column_widths(node, rows)
+        widths = Array(node[:columns]).map { |column| (column || {})[:width] }
+        return if widths.none? || @ignore_widths
+
+        @widths_used = true
+        widths = Array.new(rows.flatten.map { |o| o[:col] + o[:col_span] }.max) { |col| widths[col] }
+        rest = (1 - widths.compact.sum) / [widths.count(nil), 1].max.to_f
+        shares = widths.map { |width| width || [rest, 0].max }
+        total = shares.sum
+        shares.map! { |share| share / total }
+        least = [MIN_COLUMN_SHARE, 1.0 / shares.size].min
+        raise_narrow(shares, least).map(&:-@)
+      end
+
+      # Raising one column takes room from the others, which can get too narrow
+      # in turn.
+      def raise_narrow(shares, least)
+        fixed = shares.map { |share| share < least }
+        loop do
+          wide = shares.each_index.reject { |col| fixed[col] }
+          return shares.map { least } if wide.empty?
+
+          room = (1 - (shares.size - wide.size) * least) / wide.sum { |col| shares[col] }
+          narrow = wide.select { |col| shares[col] * room < least }
+          return shares.each_with_index.map { |share, col| fixed[col] ? least : share * room } if narrow.empty?
+
+          narrow.each { |col| fixed[col] = true }
+        end
+      end
+
+      # Room for a character of the default font on common page sizes.
+      MIN_COLUMN_SHARE = 0.07
 
       # A cell holds cell paragraphs (or blocks); a table cell draws one run of
       # their inlines.
