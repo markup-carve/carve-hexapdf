@@ -75,6 +75,51 @@ class DegradationTest < Minitest::Test
     end
   end
 
+  # HexaPDF draws the first part of a split table before a later part fails.
+  def test_a_table_that_fits_on_no_page_is_drawn_once
+    table = "| [First](https://a.org) | value |\n| Mark | 1 |\n#{"| ^ | 2 |\n" * 60}"
+    bytes = nil
+    capture_io { bytes = Carve::Hexapdf.render("Before.\n\n#{table}\nAfter.\n") }
+    doc = HexaPDF::Document.new(io: StringIO.new(bytes))
+    text = doc.pages.map { |page| page.contents.to_s }.join
+
+    assert_equal 1, doc.pages.count
+    %w[Before First Mark After].each { |word| assert_equal 1, text.scan(word).size, word }
+    assert_empty doc.pages[0][:Annots].to_a
+  end
+
+  def test_a_page_break_inside_a_section_starts_one_page
+    page_break = { type: "thematic_break", attrs: { classes: ["page-break"] } }
+    para = ->(text) { { type: "paragraph", children: [{ type: "text", value: text }] } }
+    section = { type: "section", children: [page_break, para.("one"), page_break, page_break, para.("two")] }
+    doc = HexaPDF::Document.new(io: StringIO.new(Carve::Hexapdf.render_ast({ type: "document", children: [section] })))
+    assert_equal [true, false], doc.pages.map { |page| page.contents.include?("one") }
+  end
+
+  def test_a_png_cut_off_in_its_data_draws_its_alt_text
+    whole = PNG.unpack1("m")
+    head = whole.index("IDAT") + 4
+    size = whole[head - 8, 4].unpack1("N")
+    [head - 6, head, head + 3, head + size, head + size + 4].each do |length|
+      src = "data:image/png;base64,#{[whole[0, length]].pack('m0')}"
+      ["![alttext](#{src})\n", "Inline ![alttext](#{src}) image.\n"].each do |source|
+        text, images, err = draw(source)
+        assert_includes text, "alttext", length
+        assert_equal 0, images
+        assert_includes err, "image not drawn, incomplete PNG data"
+      end
+    end
+  end
+
+  def test_a_cut_off_png_file_and_renderer_result
+    cut = PNG.unpack1("m")[0, 50]
+    Dir.mktmpdir do |dir|
+      File.binwrite(File.join(dir, "cut.png"), cut)
+      assert_includes draw("![alttext](cut.png)\n", source_path: File.join(dir, "a.crv"), include_root: dir).first, "alttext"
+    end
+    assert_includes draw("```mermaid\nsrcword\n```\n", renderers: { mermaid: ->(_) { cut } }).first, "srcword"
+  end
+
   def test_deep_nesting_with_a_source_date_epoch
     previous = ENV.fetch("SOURCE_DATE_EPOCH", nil)
     ENV["SOURCE_DATE_EPOCH"] = "1"

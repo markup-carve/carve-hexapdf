@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "atomic_drawing"
 require_relative "image_source"
 
 require "stringio"
@@ -58,7 +59,7 @@ module Carve
       def initialize(composer, base_font: nil, code_font: nil,
                      link_color: nil, highlight_color: nil, styles: nil, renderers: nil,
                      images: ImageSource.new)
-        @c = composer
+        @c = composer.extend(AtomicDrawing)
         @images = images
         @layout = composer.document.layout
         @styles = StyleMap.new(style_sugar(base_font: base_font, code_font: code_font,
@@ -85,8 +86,8 @@ module Carve
 
       # HexaPDF raises when a box does not fit on an empty page, and Ruby when
       # blocks nest too deep. Such a block is drawn as its plain text.
-      def draw(node)
-        yield
+      def draw(node, &)
+        @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
         warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
         text = plain_text(node)
@@ -503,7 +504,7 @@ module Carve
       def thematic_break(node, target)
         attrs = node[:attrs]
         if attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
-          target.new_page if target.respond_to?(:new_page) && !page_empty?(target)
+          target.new_page if target.respond_to?(:new_page) && !target.page_empty?
           return
         end
 
@@ -512,16 +513,13 @@ module Carve
         target.box(:base, height: height, style: style.merge(anchor_style))
       end
 
-      # Nothing drawn yet: the frame cannot tell, since a float or an unmasked
-      # box draws without moving +y+ or cutting the frame shape.
-      def page_empty?(composer)
-        composer.canvas.contents.empty?
-      end
-
       # The image as a PDF object, or nil with a warning for a file or data: URI
       # HexaPDF cannot read (SVG, WebP, a damaged file).
       def load_image(source, src)
-        source && @c.document.images.add(source)
+        return unless source
+        raise ::HexaPDF::Error, "incomplete PNG data" if ImageSource.truncated_png?(source)
+
+        @c.document.images.add(source)
       rescue StandardError => e
         warn "carve-hexapdf: image not drawn, #{e.message}: #{src.to_s[0, 80].inspect}"
         nil
