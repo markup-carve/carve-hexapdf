@@ -8,6 +8,7 @@ require "stringio"
 require_relative "anchors"
 require_relative "source_text"
 require_relative "style_map"
+require_relative "line_wrapping"
 
 module Carve
   module Hexapdf
@@ -63,6 +64,7 @@ module Carve
         @c = composer.extend(AtomicDrawing)
         @images = images
         @layout = composer.document.layout
+        @layout.style(:base, text_line_wrapping_algorithm: LineWrapping)
         @styles = StyleMap.new(style_sugar(base_font: base_font, code_font: code_font,
                                            link_color: link_color,
                                            highlight_color: highlight_color,
@@ -125,7 +127,7 @@ module Carve
           out << unnumbered_reference(item) if note_reference?(item) && item[:key]
           out << item[:href].to_s if item[:type] == "link" && Array(item[:children]).empty?
           out << (item[:value] || item[:alt] || item[:glyph]).to_s
-          out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
+          out << " " if %w[soft_break hard_break non_breaking_space paragraph cell_paragraph heading code_block line].include?(item[:type])
           stack.concat(plain_parts(item).reverse)
         end
         out.strip
@@ -175,6 +177,7 @@ module Carve
         when "admonition"       then admonition(node, target)
         when "definition_list"  then definition_list(node, target)
         when "figure_group"     then figure_group(node, target)
+        when "line_block"       then line_block(node, target)
         when "section"          then Array(node[:children]).each { |ch| block(ch, target) }
         when "include"          then include_node(node, target)
         when "block_image", "image" then image_block(node, target)
@@ -262,6 +265,29 @@ module Carve
         target.formatted_text(runs, **merged)
       end
 
+      # A line without children ends a stanza (C2-A-069); each stanza is one
+      # paragraph that keeps its line ends and indentation (C2-H-043).
+      def line_block(node, target)
+        lines = Array(node[:children]).select { |ch| ch[:type] == "line" }
+        lines.chunk { |line| Array(line[:children]).any? || nil }.each do |_, stanza|
+          emit_paragraph(stanza.flat_map { |line| [{ type: "hard_break" }, line_content(line)] }.drop(1), target)
+        end
+      end
+
+      def line_content(line)
+        first, *rest = line[:children]
+        first = first.merge(value: keep_indentation(first[:value].to_s, 4)) if first[:type] == "text"
+        rest.pop if rest.last && rest.last[:type] == "hard_break"
+        line.merge(children: [first, *rest])
+      end
+
+      # HexaPDF drops the white space that starts a line, but keeps no-break spaces.
+      def keep_indentation(text, tab_width)
+        text.gsub(/^[ \t]+/) do |lead|
+          NBSP * lead.each_char.inject(0) { |col, ch| ch == "\t" ? (col / tab_width + 1) * tab_width : col + 1 }
+        end
+      end
+
       def code_block(node, target)
         lang = node[:syntax].to_s.downcase
         if (key = DIAGRAM_LANGS[lang]) && (image = call_renderer(key, node[:value].to_s))
@@ -269,9 +295,11 @@ module Carve
         end
 
         content = resolve_nbsp(node[:value]).chomp
+        indented = keep_indentation(content, 8)
         style = style_for("code.block", inherited_font: true, with_box: true)
         box = style.delete(:box)
-        target.text(drawable_text(content, style[:font] || code_font), **style, **anchor_style, box_style: box)
+        target.text(drawable_text(indented, style[:font] || code_font, fallback: content), **style, **anchor_style,
+                    box_style: { text_line_wrapping_algorithm: LineWrapping, **box })
       end
 
       def list(node, target)
@@ -282,35 +310,48 @@ module Carve
         items = Array(node[:children])
         marker_info = node[:marker] || {}
         ordered = marker_info[:kind] == "ordered"
-        task = items.any? { |it| it[:task] }
+        tasks = items.map { |it| "[#{it[:task][:mark].to_s.downcase.ljust(1)}]" if it[:task] }
         start = marker_info[:start] || 1
-        marker = if task
+        marker = if ordered
+                   :decimal
+                 elsif tasks.any?
                    # Standard PDF fonts have no checkbox glyphs; draw an ASCII
                    # checkbox in the marker column so item text (and nested
                    # lists) align like any other list.
-                   checked = items.map { |it| it[:task] && it[:task][:mark].to_s.strip != "" }
                    font = style_for("paragraph", inherited_font: true)[:font] || "Times"
                    ->(doc, list_box, index) do
                      # A list split across pages continues in a box whose
                      # start_number is advanced by the items already drawn;
                      # index alone is relative to that split remainder.
-                     absolute = list_box.start_number - start + index
-                     doc.layout.text_box(checked[absolute] ? "[x]" : "[ ]",
-                                         font: font, font_size: 10)
+                     box = tasks[list_box.start_number - start + index]
+                     next doc.layout.text_box(box, font: font, font_size: 10) if box
+
+                     doc.layout.text_box("\u2022", font: "Times", font_size: 10, text_align: :right, padding: [0, 5, 0, 0])
                    end
-                 elsif ordered
-                   :decimal
                  else
                    :disc
                  end
 
         target.list(**style, marker_type: marker, start_number: start) do |list_box|
-          items.each do |item|
+          items.each_with_index do |item, index|
+            children = Array(item[:children])
+            children = with_task_box(children, tasks[index]) if ordered && tasks[index]
             list_box.container do |cell|
-              @anchors.within(item) { Array(item[:children]).each { |ch| block(ch, cell) } }
+              @anchors.within(item) { children.each { |ch| block(ch, cell) } }
             end
           end
         end
+      end
+
+      # The marker column of an ordered task holds its number (C2-H-032).
+      def with_task_box(children, box)
+        text = { type: "text", value: "#{box} " }
+        first, *rest = children
+        unless first && first[:type] == "paragraph" && !first[:role]
+          return [{ type: "paragraph", children: [text] }, *children]
+        end
+
+        [first.merge(children: [text, *first[:children]]), *rest]
       end
 
       def block_quote(node, target)
@@ -744,6 +785,7 @@ module Carve
         when "text"       then out << run(node[:value].to_s, ctx)
         when "soft_break" then out << run(" ", ctx)
         when "hard_break" then out << { text: "\n" }
+        when "non_breaking_space" then out << run(NBSP, ctx, fallback: " ")
         # Each emphasis sort is its OWN node type. They used to be one
         # `emphasis` node carrying a `kind`, so a profile could not deny bold
         # while allowing italic and nothing could name them apart (carve-rb#32).
