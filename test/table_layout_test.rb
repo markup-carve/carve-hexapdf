@@ -83,6 +83,14 @@ class TableLayoutTest < Minitest::Test
     refute_includes err, "plain text"
   end
 
+  def test_a_table_that_fails_while_it_is_drawn_is_not_drawn_again
+    source = "{widths=\"10,90\"}\n| First | Second |\n| word word word word | C |\n"
+    drawn = nil
+    _, err = capture_io { drawn = pages(draw(source, styles: { "table" => { height: 20 } })) }
+    assert_includes err, "drawn as plain text"
+    assert_equal 1, drawn.flatten(1).count { |string, *| string == "Second" }
+  end
+
   def test_a_row_is_a_link_target
     doc = draw("[see](#row) [head](#head)\n\n#{"Filler.\n\n" * 60}|= H |= I |{#head}\n| A | B |\n| C | D |{#row}\n")
     assert_equal %w[row head], doc.pages[0][:Annots].map { |annot| annot[:Dest] }

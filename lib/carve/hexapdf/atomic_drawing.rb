@@ -18,12 +18,16 @@ module Carve
         end
       end
 
+      # Whether the last block had a place for all of its boxes.
+      attr_reader :placed
+
       # Draws what the block adds once all of it has a place. When the block
       # raises, the composer is back where it was and the page is untouched.
       def atomically
         state = [@page, @canvas, @frame.dup, @next_page_style]
         page_count = document.pages.count
         @queue = []
+        @placed = false
         @frame = queuing(@frame)
         begin
           yield
@@ -36,6 +40,7 @@ module Carve
           @queue = nil
         end
         @frame.queue = nil
+        @placed = true
         queue.each { |canvas, fit_result, frame| draw_queued(canvas, fit_result, frame) }
       end
 

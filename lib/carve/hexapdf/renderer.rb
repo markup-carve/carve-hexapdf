@@ -97,7 +97,7 @@ module Carve
       rescue ::HexaPDF::Error, SystemStackError => e
         @footnotes.slice!(noted..)
         @footnote_numbers.delete_if { |_, number| number > noted }
-        if @widths_used && !@ignore_widths && e.is_a?(::HexaPDF::Error)
+        if @widths_used && !@ignore_widths && !@c.placed && e.is_a?(::HexaPDF::Error)
           return without_widths { draw(node, &) }
         end
 
