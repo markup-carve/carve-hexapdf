@@ -9,6 +9,7 @@ require_relative "anchors"
 require_relative "source_text"
 require_relative "style_map"
 require_relative "line_wrapping"
+require_relative "list_marker"
 
 module Carve
   module Hexapdf
@@ -331,10 +332,10 @@ module Carve
         tasks = items.map { |it| "[#{it[:task][:mark].to_s.downcase.ljust(1)}]" if it[:task] }
         start = marker_info[:start] || 1
         if ordered
-          style[:content_indentation] = [style[:content_indentation] || 20, number_width(start + items.size - 1)].max
+          style[:content_indentation] = [style[:content_indentation] || 20, marker_width(marker_info, start, items.size)].max
         end
         marker = if ordered
-                   :decimal
+                   ->(doc, list_box, index) { marker_box(doc, ListMarker.text(marker_info, list_box.start_number + index)) }
                  elsif tasks.any?
                    # Standard PDF fonts have no checkbox glyphs; draw an ASCII
                    # checkbox in the marker column so item text (and nested
@@ -347,7 +348,7 @@ module Carve
                      box = tasks[list_box.start_number - start + index]
                      next doc.layout.text_box(box, font: font, font_size: 10) if box
 
-                     doc.layout.text_box("\u2022", font: "Times", font_size: 10, text_align: :right, padding: [0, 5, 0, 0])
+                     marker_box(doc, "\u2022")
                    end
                  else
                    :disc
@@ -364,10 +365,15 @@ module Carve
         end
       end
 
-      # The marker column HexaPDF needs to keep a list number on one line: its
-      # own marker font size and right padding, and room for rounding.
-      def number_width(number)
-        @layout.text_fragments("#{number}.", font_size: 10).sum(&:width) + 5.1
+      def marker_box(doc, text)
+        doc.layout.text_box(text, font: "Times", font_size: 10, text_align: :right, padding: [0, 5, 0, 0])
+      end
+
+      # The marker column that keeps the widest marker on one line: the font
+      # size and right padding of +marker_box+, and room for rounding.
+      def marker_width(marker, start, count)
+        glyphs = Hash.new { |widths, char| widths[char] = @layout.text_fragments(char, font: "Times", font_size: 10).sum(&:width) }
+        (start...start + count).map { |number| ListMarker.text(marker, number).each_char.sum { |char| glyphs[char] } }.max.to_f + 5.1
       end
 
       # The marker column of an ordered task holds its number (C2-H-032).
