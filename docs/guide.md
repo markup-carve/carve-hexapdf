@@ -253,11 +253,14 @@ Headings, paragraphs, all inline emphasis (strong / emphasis / bold-italic /
 block quotes (with attribution), fenced code blocks, divs, admonitions,
 definition lists, figures, thematic breaks, critic markup (insert → underline,
 delete → strikethrough), **footnotes** (superscript `[n]` markers with the
-bodies collected into a numbered endnote section - inline `^[..]` and
+bodies collected into a numbered endnote section at the first `::: footnotes`
+directive outside any container, or else at the end - inline `^[..]` and
 referenced `[^id]` alike), and **images** - both block and inline, embedded
 from a local file path or a `data:` URI. Task-list checkboxes are drawn in the
 list marker column, so item text and nested lists align like any other list. An
 ordered list keeps its number there and draws the checkbox before the item text.
+Its markers are drawn as written (`3.`, `b)`, `iv.`), also where the list continues
+on another page.
 A checkbox shows its own mark (`[x]`, `[/]`, `[?]`), and an item without one keeps
 its list marker. Code blocks and line blocks keep their indentation.
 A thematic break with the class `page-break` (`{.page-break}` on the line above
@@ -333,6 +336,8 @@ always produces a PDF:
   warning on stderr.
 - **Blocks that fit on no page**, such as very deep nesting, are drawn as plain
   text, with a warning on stderr.
+- **Code block titles** (```` ```js "app.js" ````) are not drawn. A caption
+  (`^ app.js` after the block) is.
 - **Raw HTML** blocks/inlines and **comments** are dropped.
 
 ## Development

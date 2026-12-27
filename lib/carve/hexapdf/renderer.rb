@@ -9,6 +9,7 @@ require_relative "anchors"
 require_relative "source_text"
 require_relative "style_map"
 require_relative "line_wrapping"
+require_relative "list_marker"
 
 module Carve
   module Hexapdf
@@ -80,9 +81,11 @@ module Carve
         @footnote_defs = collect_footnote_defs(doc)
         @footnotes = []
         @footnote_numbers = {}
+        @inline_note_numbers = {}.compare_by_identity
+        @notes_directive = place_footnotes(doc)
         @anchors = Anchors.new(doc)
         Array(doc[:children]).each { |node| draw(node) { block(node, @c) } }
-        draw({ children: @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } } }) { render_footnotes(@c) }
+        draw({ children: note_bodies }) { render_footnotes(@c) } unless @notes_directive
         @anchors.finish(@c.document)
         @c
       end
@@ -159,7 +162,8 @@ module Carve
         body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
         ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
         label = { value: " #{node[:groupLabel]} " } if node[:groupLabel]
-        [node[:title], label, body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
+        notes = note_bodies if node.equal?(@notes_directive)
+        [node[:title], label, body, ruby, notes, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -331,10 +335,10 @@ module Carve
         tasks = items.map { |it| "[#{it[:task][:mark].to_s.downcase.ljust(1)}]" if it[:task] }
         start = marker_info[:start] || 1
         if ordered
-          style[:content_indentation] = [style[:content_indentation] || 20, number_width(start + items.size - 1)].max
+          style[:content_indentation] = [style[:content_indentation] || 20, marker_width(marker_info, start, items.size)].max
         end
         marker = if ordered
-                   :decimal
+                   ->(doc, list_box, index) { marker_box(doc, ListMarker.text(marker_info, list_box.start_number + index)) }
                  elsif tasks.any?
                    # Standard PDF fonts have no checkbox glyphs; draw an ASCII
                    # checkbox in the marker column so item text (and nested
@@ -347,7 +351,7 @@ module Carve
                      box = tasks[list_box.start_number - start + index]
                      next doc.layout.text_box(box, font: font, font_size: 10) if box
 
-                     doc.layout.text_box("\u2022", font: "Times", font_size: 10, text_align: :right, padding: [0, 5, 0, 0])
+                     marker_box(doc, "\u2022")
                    end
                  else
                    :disc
@@ -364,10 +368,15 @@ module Carve
         end
       end
 
-      # The marker column HexaPDF needs to keep a list number on one line: its
-      # own marker font size and right padding, and room for rounding.
-      def number_width(number)
-        @layout.text_fragments("#{number}.", font_size: 10).sum(&:width) + 5.1
+      def marker_box(doc, text)
+        doc.layout.text_box(text, font: "Times", font_size: 10, text_align: :right, padding: [0, 5, 0, 0])
+      end
+
+      # The marker column that keeps the widest marker on one line: the font
+      # size and right padding of +marker_box+, and room for rounding.
+      def marker_width(marker, start, count)
+        glyphs = Hash.new { |widths, char| widths[char] = @layout.text_fragments(char, font: "Times", font_size: 10).sum(&:width) }
+        (start...start + count).map { |number| ListMarker.text(marker, number).each_char.sum { |char| glyphs[char] } }.max.to_f + 5.1
       end
 
       # The marker column of an ordered task holds its number (C2-H-032).
@@ -396,9 +405,13 @@ module Carve
         end
       end
 
-      # A directive places nothing here and is drawn as a div (C2-H-158), without
-      # a container, since a page break in its body needs the page.
+      # A directive that places nothing is drawn as a div (C2-H-158), without a
+      # container, since a page break in its body needs the page.
       def directive(node, target)
+        if node.equal?(@notes_directive)
+          Array(node[:children]).each { |ch| block(ch, target) }
+          return render_footnotes(target, node)
+        end
         return Array(node[:children]).each { |ch| block(ch, target) } unless opener_text?(node)
 
         with_first_block(node[:children], target) do |cont|
@@ -416,7 +429,7 @@ module Carve
 
       # Draws what the caller yields and then the blocks, the first of them on
       # the same page if it has room there.
-      def with_first_block(blocks, target)
+      def with_first_block(blocks, target, style: nil)
         first, *rest = blocks
         if first.nil? || page_break?(first)
           yield target
@@ -427,7 +440,7 @@ module Carve
           yield cont
           block(first, cont)
         end
-        emit_box(keep_together(group), target)
+        emit_box(keep_together(group, style: style), target)
         rest.each { |blk| block(blk, target) }
       end
 
@@ -1271,11 +1284,54 @@ module Carve
         end
       end
 
+      # The directive that prints the notes, or nil when they go to the end. As in
+      # the engine it is the first one outside any container, and it prints the
+      # notes of the whole document, so all of them are numbered beforehand.
+      def place_footnotes(doc)
+        directive = footnotes_directive(doc[:children])
+        return unless directive
+
+        number_footnotes(doc[:children])
+        # Grows while it is walked: a note can hold references to further notes.
+        @footnotes.each { |fn| number_footnotes(fn[:inline] || fn[:blocks]) }
+        directive if @footnotes.any?
+      end
+
+      def footnotes_directive(nodes)
+        Array(nodes).each do |node|
+          return node if node[:type] == "directive" && node[:kind] == "footnotes"
+
+          found = footnotes_directive(node[:children]) if %w[section include].include?(node[:type])
+          return found if found
+        end
+        nil
+      end
+
+      # Numbers the references below +nodes+ in the order they are drawn.
+      def number_footnotes(nodes)
+        stack = Array(nodes).reverse
+        until stack.empty?
+          item = stack.pop
+          if note_reference?(item)
+            number = register_footnote(item)
+            @inline_note_numbers[item] = number if item[:type] == "inline_footnote"
+          elsif !%w[footnote xref].include?(item[:type]) && !Anchors::UNDRAWN.include?(item[:type]) && !PLAIN_INLINES.include?(item[:type])
+            stack.concat(plain_parts(item).reverse)
+          end
+        end
+      end
+
+      def note_bodies
+        @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } }
+      end
+
       # Register a footnote occurrence and return its sequential number, or nil
       # when there is nothing to number (unresolvable reference). Repeated
       # references to the same definition share one number and one endnote.
       def register_footnote(node)
         if node[:type] == "inline_footnote"
+          return @inline_note_numbers[node] if @inline_note_numbers.key?(node)
+
           @footnotes << { number: @footnotes.size + 1, inline: Array(node[:children]) }
           return @footnotes.last[:number]
         end
@@ -1292,30 +1348,89 @@ module Carve
       end
 
       # Emit collected footnotes as a numbered endnote section under a short
-      # separator rule, mirroring how the HTML renderer relocates footnotes.
-      def render_footnotes(target)
+      # separator rule, mirroring how the HTML renderer relocates footnotes. What
+      # opens the notes of a directive stays on the page the first note starts on.
+      def render_footnotes(target, directive = nil)
         return if @footnotes.empty?
 
-        style = style_for("footnote")
-        target.box(:base, height: 1,
-                   style: { margin: [14, 380, 6, 0], background_color: "bbbbbb" })
-        @footnotes.each do |fn|
-          if fn[:inline]
-            runs = [{ text: "#{fn[:number]}. " }] +
-                   inline_runs(fn[:inline], font_family: style[:font])
-            target.formatted_text(runs, **style)
-          else
-            first, *rest = fn[:blocks]
-            runs = [{ text: "#{fn[:number]}. " }]
-            if first && first[:type] == "paragraph"
-              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
-              target.formatted_text(runs, **style)
-              rest.each { |blk| block(blk, target) }
-            else
-              with_first_block(fn[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
-            end
-          end
+        directive ? open_notes(directive, @footnotes.first, target) : footnotes_opener({}, target)
+        # Grows while it is walked: a note can hold references to further notes.
+        @footnotes.each_with_index { |fn, index| render_footnote(fn, target) unless directive && index.zero? }
+      end
+
+      # Draws the opener of a directive and its first note, which starts below it.
+      def open_notes(directive, note, target)
+        first = Array(note[:blocks]).first
+        if first && page_break?(first)
+          footnotes_opener(directive, target)
+          return render_footnote(note, target)
         end
+
+        # A container drops the margins at its edges.
+        margin = [opener_text?(directive) ? 0 : 14, 0, 0]
+        opener = keep_together(collect_boxes { |cont| footnotes_opener(directive, cont) }, style: { margin: margin })
+        rest = []
+        boxes = collect_boxes { |cont| rest = start_footnote(note, cont) }
+        @c.new_page unless room_for?(opener, boxes.first)
+        [opener, *boxes].each { |box| emit_box(box, target) }
+        rest.each { |blk| block(blk, target) }
+      end
+
+      def collect_boxes(&) = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout, &)
+
+      # Whether the box and the start of the next one fit below what the page
+      # holds. An empty page is all there is.
+      def room_for?(box, following)
+        return true if @c.page_empty?
+
+        frame = @c.frame.dup
+        until (fitted = frame.fit(box)).success?
+          return false unless frame.find_next_region
+        end
+        frame.remove_area(fitted.mask)
+        while frame.fit(following).failure?
+          return false unless frame.find_next_region
+        end
+        true
+      end
+
+      def footnotes_opener(node, target)
+        opener_text(node[:title], node[:groupLabel], target, margin: [0, 0, 2])
+        target.box(:base, height: 1,
+                   style: { margin: [14, 380, 6, 0], background_color: "bbbbbb", **anchor_style })
+      end
+
+      def render_footnote(note, target)
+        start_footnote(note, target).each { |blk| block(blk, target) }
+      end
+
+      # Draws the number and the first block of a note and returns the blocks after it.
+      def start_footnote(note, target)
+        style = footnote_style(note)
+        first, *rest = note[:blocks]
+        runs = [{ text: "#{note[:number]}. " }]
+        if note[:inline]
+          target.formatted_text(runs + inline_runs(note[:inline], font_family: style[:font]), **style)
+        elsif first && first[:type] == "paragraph"
+          runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
+          target.formatted_text(runs, **style)
+        else
+          gap = { margin: [0, 0, BLOCK_GAP] } if @notes_directive && rest.empty? && note.equal?(@footnotes.last)
+          with_first_block([first].compact, target, style: gap) { |cont| cont.formatted_text(runs, **style) }
+        end
+        rest
+      end
+
+      def footnote_style(note)
+        style = style_for("footnote")
+        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && note.equal?(@footnotes.last)
+        style
+      end
+
+      # Notes at a directive have text below them.
+      def margin_before_text(margin)
+        quad = ::HexaPDF::Layout::Style::Quad.new(margin || 0)
+        [quad.top, quad.right, [quad.bottom, BLOCK_GAP].max, quad.left]
       end
 
       def base_font
