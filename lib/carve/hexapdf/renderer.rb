@@ -399,8 +399,32 @@ module Carve
       # A directive places nothing here and is drawn as a div (C2-H-158), without
       # a container, since a page break in its body needs the page.
       def directive(node, target)
-        opener_text(node[:title], node[:groupLabel], target, margin: [0, 0, 2])
-        Array(node[:children]).each { |ch| block(ch, target) }
+        return Array(node[:children]).each { |ch| block(ch, target) } unless opener_text?(node)
+
+        with_first_block(node[:children], target) do |cont|
+          opener_text(node[:title], node[:groupLabel], cont, margin: [0, 0, 2])
+        end
+      end
+
+      # These draw page breaks of their own, which work outside a box only.
+      PAGE_LEVEL = %w[thematic_break directive section include].freeze
+      private_constant :PAGE_LEVEL
+
+      # Draws what the caller yields and then the blocks, the first of them on
+      # the same page if it has room there.
+      def with_first_block(blocks, target)
+        first, *rest = blocks
+        if first.nil? || PAGE_LEVEL.include?(first[:type])
+          yield target
+          return Array(blocks).each { |blk| block(blk, target) }
+        end
+
+        group = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
+          yield cont
+          block(first, cont)
+        end
+        emit_box(keep_together(group), target)
+        rest.each { |blk| block(blk, target) }
       end
 
       def opener_text?(node)
@@ -580,7 +604,7 @@ module Carve
       def fits_on_a_page?(box)
         width = @c.frame.width
         height = @c.frame.height
-        box.fit(width, height, ::HexaPDF::Layout::Frame.new(0, 0, width, height)).success?
+        box.fit(width, height, ::HexaPDF::Layout::Frame.new(0, 0, width, height, context: @c.frame.context)).success?
       rescue StandardError
         false
       end
@@ -1108,7 +1132,7 @@ module Carve
         layer = link_layer(href)
         return unless layer
 
-        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? [*own, *link] : link }
+        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? own | Array(link) : link }
         # A new array, since HexaPDF adds to the one the style shares.
         item[:overlays] = [*item[:overlays], layer]
       end
@@ -1280,23 +1304,15 @@ module Carve
           else
             first, *rest = fn[:blocks]
             runs = [{ text: "#{fn[:number]}. " }]
-            if first && first[:type] != "paragraph"
-              emit_box(numbered_block(runs, first, style), target)
-            else
-              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) } if first
+            if first && first[:type] == "paragraph"
+              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
               target.formatted_text(runs, **style)
+              rest.each { |blk| block(blk, target) }
+            else
+              with_first_block(fn[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
             end
-            rest.each { |blk| block(blk, target) }
           end
         end
-      end
-
-      # The number stays on the page its first block starts on.
-      def numbered_block(number, node, style)
-        keep_together(::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
-          cont.formatted_text(number, **style)
-          block(node, cont)
-        end)
       end
 
       def base_font

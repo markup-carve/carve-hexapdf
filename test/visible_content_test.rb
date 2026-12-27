@@ -87,14 +87,32 @@ class VisibleContentTest < Minitest::Test
     styles = { "link" => { underlays: [->(*) { drawn += 1 }] } }
     assert_equal 1, highlights("{=[a](https://a.org)=}\n", styles: styles).size
     assert_equal 1, drawn
+    counts = ["{=a=}\n", "{=[a](https://a.org)=}\n"].map do |source|
+      drawn = 0
+      draw(source, styles: { "base" => styles["link"] })
+      drawn
+    end
+    assert_equal counts[0], counts[1]
+  end
+
+  def page_strings(source, height)
+    bytes = Carve::Hexapdf.render(source, page_size: [0, 0, 595, height])
+    HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map do |page|
+      Drawing.new.tap { |drawing| page.process_contents(drawing) }.strings.map(&:strip)
+    end
   end
 
   def test_an_endnote_number_stays_with_its_block
-    bytes = Carve::Hexapdf.render("a[^a]\n\n[^a]: > One\n", page_size: [0, 0, 595, 150])
-    pages = HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map do |page|
-      Drawing.new.tap { |drawing| page.process_contents(drawing) }.strings
-    end
-    assert_equal %w[1. One], pages.last.map(&:strip)
+    assert_equal %w[1. One], page_strings("a[^a]\n\n[^a]: > One\n", 150).last
+    assert_equal ["1.", "\u2022", "item"], page_strings("a[^a]\n\n[^a]: - item\n", 150).last
+  end
+
+  def test_a_directive_title_stays_with_its_body
+    assert_equal [%w[hello], %w[Title body]], page_strings("hello\n\n::: toc \"Title\"\nbody\n:::\n", 125)
+  end
+
+  def test_an_endnote_that_starts_with_a_page_break
+    assert_equal %w[end], page_strings("a[^a]\n\n[^a]: {.page-break}\n    ***\n\n    end\n", 842).last
   end
 
   def test_a_page_break_in_a_titled_directive
