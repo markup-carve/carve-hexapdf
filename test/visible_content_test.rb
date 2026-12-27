@@ -93,6 +93,7 @@ class VisibleContentTest < Minitest::Test
       drawn
     end
     assert_equal counts[0], counts[1]
+    assert_equal ["a"], draw("[`a`](https://a.org)\n", styles: { "base" => { underlays: nil } }).strings
   end
 
   def page_strings(source, height)
@@ -105,6 +106,7 @@ class VisibleContentTest < Minitest::Test
   def test_an_endnote_number_stays_with_its_block
     assert_equal %w[1. One], page_strings("a[^a]\n\n[^a]: > One\n", 150).last
     assert_equal ["1.", "\u2022", "item"], page_strings("a[^a]\n\n[^a]: - item\n", 150).last
+    assert_equal %w[1. body], page_strings("a[^a]\n\n[^a]: ::: toc\n    body\n    :::\n", 150).last
   end
 
   def test_a_directive_title_stays_with_its_body

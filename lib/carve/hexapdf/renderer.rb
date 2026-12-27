@@ -406,15 +406,21 @@ module Carve
         end
       end
 
-      # These draw page breaks of their own, which work outside a box only.
-      PAGE_LEVEL = %w[thematic_break directive section include].freeze
-      private_constant :PAGE_LEVEL
+      # Whether the block starts a page, which works outside a box only.
+      def page_break?(node)
+        case node[:type]
+        when "thematic_break"
+          attrs = node[:attrs]
+          attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
+        when "directive", "section", "include" then Array(node[:children]).any? { |child| page_break?(child) }
+        end
+      end
 
       # Draws what the caller yields and then the blocks, the first of them on
       # the same page if it has room there.
       def with_first_block(blocks, target)
         first, *rest = blocks
-        if first.nil? || PAGE_LEVEL.include?(first[:type])
+        if first.nil? || page_break?(first)
           yield target
           return Array(blocks).each { |blk| block(blk, target) }
         end
@@ -646,8 +652,7 @@ module Carve
       # the composer can start a page; inside a container the break draws
       # nothing, and on a page with nothing on it yet it adds no blank page.
       def thematic_break(node, target)
-        attrs = node[:attrs]
-        if attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
+        if page_break?(node)
           target.new_page if target.respond_to?(:new_page) && !target.page_empty?
           return
         end
@@ -1132,7 +1137,7 @@ module Carve
         layer = link_layer(href)
         return unless layer
 
-        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? own | Array(link) : link }
+        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? Array(own) | Array(link) : link }
         # A new array, since HexaPDF adds to the one the style shares.
         item[:overlays] = [*item[:overlays], layer]
       end
