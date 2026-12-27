@@ -110,6 +110,27 @@ class DegradationTest < Minitest::Test
     assert_equal 1, text.scan("NoteBody").size
   end
 
+  # A block of this many nested quotes fits on no page.
+  def fallback(inlines, *defs)
+    deep = 60.times.inject({ type: "paragraph", children: inlines }) { |inner, _| { type: "block_quote", children: [inner] } }
+    bytes = nil
+    _, err = capture_io { bytes = Carve::Hexapdf.render_ast({ type: "document", children: [{ type: "div", children: [deep, *defs] }] }) }
+    assert_includes err, "div drawn as plain text"
+    HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map { |page| decoded(page) }.join
+  end
+
+  def test_the_plain_text_of_notes_extensions_and_ruby
+    word = ->(value) { { type: "text", value: value } }
+    note = { type: "footnote", key: "a", children: [{ type: "paragraph", children: [word.("Body")] }] }
+    assert_equal "x[1]1. Body", fallback([word.("x"), { type: "footnote_ref", key: "a" }], note)
+
+    inline = { type: "inline_footnote", children: [word.("Body")] }
+    assert_equal "x[1]1. Body", fallback([word.("x"), { type: "inline_extension", children: [], fallback: [inline] }])
+
+    base = 5.times.inject(word.("base")) { |inner, _| { type: "inline_extension", children: [inner] } }
+    assert_equal "base(over)", fallback([{ type: "ruby", pairs: [{ base: [base], annotation: [word.("over")] }] }])
+  end
+
   PAGE_BREAK = { type: "thematic_break", attrs: { classes: ["page-break"] } }.freeze
 
   def section_pages(*children, **opts)

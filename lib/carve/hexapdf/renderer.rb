@@ -104,29 +104,38 @@ module Carve
       private_constant :DEFAULT_PLAIN_FONT
 
       # Inlines whose text is not in a field +plain_text+ reads.
-      PLAIN_INLINES = %w[
-        autolink symbol emoji mention tag citation_group abbreviation caption_number xref ruby
-      ].freeze
-      FOOTNOTE_MARKERS = %w[footnote_ref inline_footnote].freeze
-      private_constant :PLAIN_INLINES, :FOOTNOTE_MARKERS
+      PLAIN_INLINES = %w[autolink symbol emoji mention tag citation_group abbreviation caption_number].freeze
+      private_constant :PLAIN_INLINES
 
       # Iterative, since the tree may be too deep to recurse into. The endnotes
-      # have no type and are the last thing drawn, so a note in one stays there.
+      # have no type and are drawn last, so a note in one gets no number.
       def plain_text(node)
-        inlines = node[:type] ? PLAIN_INLINES + FOOTNOTE_MARKERS : PLAIN_INLINES
+        numbered = !node[:type].nil?
         stack = [node]
         out = +""
         until stack.empty?
           item = stack.pop
-          if inlines.include?(item[:type])
+          next if numbered && item[:type] == "footnote"
+
+          if PLAIN_INLINES.include?(item[:type]) || (note_reference?(item) ? numbered : item[:type] == "xref")
             out << inline_runs([item]).map { |part| part[:text] }.join
             next
           end
           out << (item[:value] || item[:alt] || item[:glyph]).to_s
           out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
-          %i[caption children title].each { |key| stack.concat(Array(item[key].is_a?(Hash) ? [item[key]] : item[key]).grep(Hash).reverse) }
+          stack.concat(plain_parts(item).reverse)
         end
         out.strip
+      end
+
+      def note_reference?(node)
+        %w[footnote_ref inline_footnote].include?(node[:type]) || (node[:type] == "xref" && node[:namespace] == "footnote")
+      end
+
+      def plain_parts(node)
+        body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
+        ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
+        [node[:title], body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
