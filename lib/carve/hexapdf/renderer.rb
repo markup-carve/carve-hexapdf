@@ -87,9 +87,12 @@ module Carve
       # HexaPDF raises when a box does not fit on an empty page, and Ruby when
       # blocks nest too deep. Such a block is drawn as its plain text.
       def draw(node, &)
+        noted = @footnotes.size
         @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
         warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
+        @footnotes.slice!(noted..)
+        @footnote_numbers.delete_if { |_, number| number > noted }
         text = plain_text(node)
         return if text.empty?
 
@@ -100,12 +103,25 @@ module Carve
       DEFAULT_PLAIN_FONT = "Times"
       private_constant :DEFAULT_PLAIN_FONT
 
-      # Iterative, since the tree may be too deep to recurse into.
+      # Inlines whose text is not in a field +plain_text+ reads.
+      PLAIN_INLINES = %w[
+        autolink symbol emoji mention tag citation_group abbreviation caption_number xref ruby
+      ].freeze
+      FOOTNOTE_MARKERS = %w[footnote_ref inline_footnote].freeze
+      private_constant :PLAIN_INLINES, :FOOTNOTE_MARKERS
+
+      # Iterative, since the tree may be too deep to recurse into. The endnotes
+      # have no type and are the last thing drawn, so a note in one stays there.
       def plain_text(node)
+        inlines = node[:type] ? PLAIN_INLINES + FOOTNOTE_MARKERS : PLAIN_INLINES
         stack = [node]
         out = +""
         until stack.empty?
           item = stack.pop
+          if inlines.include?(item[:type])
+            out << inline_runs([item]).map { |part| part[:text] }.join
+            next
+          end
           out << (item[:value] || item[:alt] || item[:glyph]).to_s
           out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
           %i[caption children title].each { |key| stack.concat(Array(item[key].is_a?(Hash) ? [item[key]] : item[key]).grep(Hash).reverse) }

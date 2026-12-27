@@ -10,6 +10,19 @@ require "carve/hexapdf"
 class DegradationTest < Minitest::Test
   PNG = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGNgIB0AAAA0AAF2Xq7DAAAAAElFTkSuQmCC"
 
+  class Text < HexaPDF::Content::Processor
+    def show_text(str)
+      (@text ||= +"") << decode_text(str)
+    end
+    alias show_text_with_positioning show_text
+
+    def to_s = @text.to_s
+  end
+
+  def decoded(page)
+    Text.new.tap { |processor| page.process_contents(processor) }.to_s
+  end
+
   def draw(source = nil, ast: nil, **opts)
     bytes = nil
     _, err = capture_io { bytes = ast ? Carve::Hexapdf.render_ast(ast, **opts) : Carve::Hexapdf.render(source, **opts) }
@@ -86,6 +99,37 @@ class DegradationTest < Minitest::Test
     assert_equal 1, doc.pages.count
     %w[Before First Mark After].each { |word| assert_equal 1, text.scan(word).size, word }
     assert_empty doc.pages[0][:Annots].to_a
+  end
+
+  def test_the_plain_text_keeps_inlines_and_footnotes
+    table = "| <https://a.org> :smile: ^[NoteBody] | @user |\n| Mark | 1 |\n#{"| ^ | 2 |\n" * 60}"
+    bytes = nil
+    capture_io { bytes = Carve::Hexapdf.render("#{table}\nAfter^[Second].\n") }
+    text = HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map { |page| decoded(page) }.join
+    ["https://a.org :smile: [1]", "@user", "After[2]", "1. NoteBody", "2. Second"].each { |part| assert_includes text, part }
+    assert_equal 1, text.scan("NoteBody").size
+  end
+
+  PAGE_BREAK = { type: "thematic_break", attrs: { classes: ["page-break"] } }.freeze
+
+  def section_pages(*children, **opts)
+    ast = { type: "document", children: [{ type: "section", children: children }] }
+    bytes = nil
+    capture_io { bytes = Carve::Hexapdf.render_ast(ast, **opts) }
+    HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map { |page| decoded(page) }
+  end
+
+  def test_a_block_that_fails_while_it_is_drawn_leaves_no_blank_page
+    para = ->(text) { { type: "paragraph", children: [{ type: "text", value: text }] } }
+    pages = section_pages(para.("word " * 60), PAGE_BREAK, para.("two"), styles: { "paragraph" => { width: 100, height: 20 } })
+    assert_equal 1, pages.size
+    assert_includes pages.first, "two"
+  end
+
+  def test_a_page_break_after_a_block_that_draws_nothing_adds_no_page
+    para = { type: "paragraph", children: [{ type: "text", value: "one" }] }
+    blank = { type: "paragraph", children: [{ type: "text", value: "  " }] }
+    [{ type: "div", children: [] }, blank].each { |empty| assert_equal ["one"], section_pages(empty, PAGE_BREAK, para) }
   end
 
   def test_a_page_break_inside_a_section_starts_one_page
