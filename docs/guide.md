@@ -253,7 +253,8 @@ Headings, paragraphs, all inline emphasis (strong / emphasis / bold-italic /
 block quotes (with attribution), fenced code blocks, divs, admonitions,
 definition lists, figures, thematic breaks, critic markup (insert → underline,
 delete → strikethrough), **footnotes** (superscript `[n]` markers with the
-bodies collected into a numbered endnote section - inline `^[..]` and
+bodies collected into a numbered endnote section at the first `::: footnotes`
+directive outside any container, or else at the end - inline `^[..]` and
 referenced `[^id]` alike), and **images** - both block and inline, embedded
 from a local file path or a `data:` URI. Task-list checkboxes are drawn in the
 list marker column, so item text and nested lists align like any other list. An

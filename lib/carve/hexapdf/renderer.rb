@@ -81,9 +81,11 @@ module Carve
         @footnote_defs = collect_footnote_defs(doc)
         @footnotes = []
         @footnote_numbers = {}
+        @inline_note_numbers = {}.compare_by_identity
+        @notes_directive = place_footnotes(doc)
         @anchors = Anchors.new(doc)
         Array(doc[:children]).each { |node| draw(node) { block(node, @c) } }
-        draw({ children: @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } } }) { render_footnotes(@c) }
+        draw({ children: note_bodies }) { render_footnotes(@c) } unless @notes_directive
         @anchors.finish(@c.document)
         @c
       end
@@ -160,7 +162,8 @@ module Carve
         body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
         ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
         label = { value: " #{node[:groupLabel]} " } if node[:groupLabel]
-        [node[:title], label, body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
+        notes = note_bodies if node.equal?(@notes_directive)
+        [node[:title], label, body, ruby, notes, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -402,9 +405,13 @@ module Carve
         end
       end
 
-      # A directive places nothing here and is drawn as a div (C2-H-158), without
-      # a container, since a page break in its body needs the page.
+      # A directive that places nothing is drawn as a div (C2-H-158), without a
+      # container, since a page break in its body needs the page.
       def directive(node, target)
+        if node.equal?(@notes_directive)
+          Array(node[:children]).each { |ch| block(ch, target) }
+          return render_footnotes(target, node)
+        end
         return Array(node[:children]).each { |ch| block(ch, target) } unless opener_text?(node)
 
         with_first_block(node[:children], target) do |cont|
@@ -1277,11 +1284,54 @@ module Carve
         end
       end
 
+      # The directive that prints the notes, or nil when they go to the end. As in
+      # the engine it is the first one outside any container, and it prints the
+      # notes of the whole document, so all of them are numbered beforehand.
+      def place_footnotes(doc)
+        directive = footnotes_directive(doc[:children])
+        return unless directive
+
+        number_footnotes(doc[:children])
+        # Grows while it is walked: a note can hold references to further notes.
+        @footnotes.each { |fn| number_footnotes(fn[:inline] || fn[:blocks]) }
+        directive if @footnotes.any?
+      end
+
+      def footnotes_directive(nodes)
+        Array(nodes).each do |node|
+          return node if node[:type] == "directive" && node[:kind] == "footnotes"
+
+          found = footnotes_directive(node[:children]) if %w[section include].include?(node[:type])
+          return found if found
+        end
+        nil
+      end
+
+      # Numbers the references below +nodes+ in the order they are drawn.
+      def number_footnotes(nodes)
+        stack = Array(nodes).reverse
+        until stack.empty?
+          item = stack.pop
+          if note_reference?(item)
+            number = register_footnote(item)
+            @inline_note_numbers[item] = number if item[:type] == "inline_footnote"
+          elsif !%w[footnote xref].include?(item[:type]) && !Anchors::UNDRAWN.include?(item[:type]) && !PLAIN_INLINES.include?(item[:type])
+            stack.concat(plain_parts(item).reverse)
+          end
+        end
+      end
+
+      def note_bodies
+        @footnotes.map { |fn| { children: fn[:inline] || fn[:blocks] } }
+      end
+
       # Register a footnote occurrence and return its sequential number, or nil
       # when there is nothing to number (unresolvable reference). Repeated
       # references to the same definition share one number and one endnote.
       def register_footnote(node)
         if node[:type] == "inline_footnote"
+          return @inline_note_numbers[node] if @inline_note_numbers.key?(node)
+
           @footnotes << { number: @footnotes.size + 1, inline: Array(node[:children]) }
           return @footnotes.last[:number]
         end
@@ -1298,30 +1348,54 @@ module Carve
       end
 
       # Emit collected footnotes as a numbered endnote section under a short
-      # separator rule, mirroring how the HTML renderer relocates footnotes.
-      def render_footnotes(target)
+      # separator rule, mirroring how the HTML renderer relocates footnotes. The
+      # title and label of a directive stay on the page of the first note.
+      def render_footnotes(target, opener = {})
         return if @footnotes.empty?
 
-        style = style_for("footnote")
-        target.box(:base, height: 1,
-                   style: { margin: [14, 380, 6, 0], background_color: "bbbbbb" })
-        @footnotes.each do |fn|
-          if fn[:inline]
-            runs = [{ text: "#{fn[:number]}. " }] +
-                   inline_runs(fn[:inline], font_family: style[:font])
-            target.formatted_text(runs, **style)
-          else
-            first, *rest = fn[:blocks]
-            runs = [{ text: "#{fn[:number]}. " }]
-            if first && first[:type] == "paragraph"
-              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
-              target.formatted_text(runs, **style)
-              rest.each { |blk| block(blk, target) }
-            else
-              with_first_block(fn[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
-            end
+        first = @footnotes.first
+        if opener_text?(opener) && !page_break?({ children: first[:blocks] })
+          group = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
+            footnotes_opener(opener, cont)
+            render_footnote(first, cont)
           end
+          emit_box(keep_together(group), target)
+          return @footnotes.drop(1).each { |fn| render_footnote(fn, target) }
         end
+
+        footnotes_opener(opener, target)
+        @footnotes.each { |fn| render_footnote(fn, target) }
+      end
+
+      def footnotes_opener(node, target)
+        opener_text(node[:title], node[:groupLabel], target, margin: [0, 0, 2])
+        target.box(:base, height: 1,
+                   style: { margin: [14, 380, 6, 0], background_color: "bbbbbb", **anchor_style })
+      end
+
+      def render_footnote(note, target)
+        style = style_for("footnote")
+        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && note.equal?(@footnotes.last)
+        runs = [{ text: "#{note[:number]}. " }]
+        if note[:inline]
+          runs += inline_runs(note[:inline], font_family: style[:font])
+          return target.formatted_text(runs, **style)
+        end
+
+        first, *rest = note[:blocks]
+        if first && first[:type] == "paragraph"
+          runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
+          target.formatted_text(runs, **style)
+          rest.each { |blk| block(blk, target) }
+        else
+          with_first_block(note[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
+        end
+      end
+
+      # Notes at a directive have text below them.
+      def margin_before_text(margin)
+        quad = ::HexaPDF::Layout::Style::Quad.new(margin || 0)
+        [quad.top, quad.right, [quad.bottom, BLOCK_GAP].max, quad.left]
       end
 
       def base_font
