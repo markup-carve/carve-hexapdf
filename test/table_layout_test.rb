@@ -83,12 +83,22 @@ class TableLayoutTest < Minitest::Test
     refute_includes err, "plain text"
   end
 
-  def test_a_table_that_fails_while_it_is_drawn_is_not_drawn_again
+  def test_cells_of_fixed_height_ignore_the_widths
     source = "{widths=\"10,90\"}\n| First | Second |\n| word word word word | C |\n"
+    styles = { "table" => { height: 20 } }
+    assert_equal pages(draw(source.lines.drop(1).join, styles: styles)), pages(draw(source, styles: styles))
+  end
+
+  def test_a_block_that_fails_while_it_is_drawn_is_not_drawn_again
+    paragraph = ->(text) { { type: "paragraph", children: [{ type: "text", value: text }] } }
+    table = Carve.parse("{widths=\"20,80\"}\n| First | Second |\n")[:children].first
+    ast = { type: "document", children: [{ type: "div", children: [table, paragraph.("word " * 60)] }] }
     drawn = nil
-    _, err = capture_io { drawn = pages(draw(source, styles: { "table" => { height: 20 } })) }
-    assert_includes err, "drawn as plain text"
-    assert_equal 1, drawn.flatten(1).count { |string, *| string == "Second" }
+    capture_io do
+      bytes = Carve::Hexapdf.render_ast(ast, styles: { "paragraph" => { width: 100, height: 20 } })
+      drawn = pages(HexaPDF::Document.new(io: StringIO.new(bytes))).flatten(1)
+    end
+    assert_equal 1, drawn.count { |string, *| string == "Second" }
   end
 
   def test_a_row_is_a_link_target

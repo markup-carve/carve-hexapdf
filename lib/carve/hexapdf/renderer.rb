@@ -674,7 +674,9 @@ module Carve
         header = header_count.positive? ? ->(_t) { [cell_boxes.first.map(&:dup)] } : nil
         body = header_count.positive? ? cell_boxes[1..] : cell_boxes
 
-        target.table(body, header: header, column_widths: column_widths(node, resolved), margin: table_style[:margin])
+        # A cell of fixed height can fail in a narrow column when it is drawn, too late to go back.
+        widths = column_widths(node, resolved) unless table_style[:height] || header_style[:height]
+        target.table(body, header: header, column_widths: widths, margin: table_style[:margin])
         caption = caption_inlines(node[:caption])
         return if caption.empty?
 
