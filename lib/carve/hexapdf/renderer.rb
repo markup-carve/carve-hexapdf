@@ -406,14 +406,12 @@ module Carve
         end
       end
 
-      # Whether the block starts a page, which works outside a box only.
+      # Whether the block may start a page, which works outside a box only.
       def page_break?(node)
-        case node[:type]
-        when "thematic_break"
-          attrs = node[:attrs]
-          attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
-        when "directive", "section", "include" then Array(node[:children]).any? { |child| page_break?(child) }
-        end
+        return Array(node[:children]).any? { |child| page_break?(child) } unless node[:type] == "thematic_break"
+
+        attrs = node[:attrs]
+        attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
       end
 
       # Draws what the caller yields and then the blocks, the first of them on

@@ -125,6 +125,14 @@ class VisibleContentTest < Minitest::Test
     end
   end
 
+  def test_a_page_break_in_a_wrapper_the_renderer_does_not_know
+    para = { type: "paragraph", children: [{ type: "text", value: "a" }] }
+    wrapper = { type: "wrapper", children: [para, { type: "thematic_break", attrs: { classes: ["page-break"] } }, para] }
+    title = [{ type: "text", value: "T" }]
+    ast = { type: "document", children: [{ type: "directive", title: title, children: [wrapper] }] }
+    assert_equal 2, HexaPDF::Document.new(io: StringIO.new(Carve::Hexapdf.render_ast(ast))).pages.count
+  end
+
   def test_labels_and_titles_are_drawn_before_the_body
     assert_equal %w[A First], strings("::: tabs [A]\nFirst\n:::\n")
     assert_equal %w[T A First], strings("::: tabs \"T\" [A]\nFirst\n:::\n")
