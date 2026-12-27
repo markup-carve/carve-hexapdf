@@ -98,12 +98,13 @@ class FootnotesDirectiveTest < Minitest::Test
   end
 
   def test_the_separator_keeps_its_gap_to_the_text
-    rules = [HERE, ""].map do |here|
+    rules, notes = [HERE, ""].map do |here|
       page = document(Carve::Hexapdf.render("A[^a]\n\n#{here}\n#{NOTES}")).pages[0]
-      page.contents.scan(/([\d.]+) ([\d.]+) [\d.]+ [\d.]+ re/).first
-    end
+      [page.contents.scan(/([\d.]+) ([\d.]+) [\d.]+ [\d.]+ re/).first, baselines(page).last]
+    end.transpose
     refute_nil rules[0]
     assert_equal rules[1], rules[0]
+    assert_in_delta notes[1], notes[0], 0.01
   end
 
   def test_the_directive_of_an_included_file_prints_the_notes
@@ -132,6 +133,28 @@ class FootnotesDirectiveTest < Minitest::Test
     drawn = text("#{HERE}\n#{'> ' * 40}Deep^[Inline]\n\nAfter[^a]\n\n#{NOTES}")
     assert_includes @err, "block_quote drawn as plain text"
     assert_match(/\A1\. Inline 2\. NoteA Deep\[1\] After \[2\]\z/, drawn)
+  end
+
+  def test_text_after_a_last_note_of_code_keeps_a_gap
+    page = document(Carve::Hexapdf.render("A[^a]\n\n#{HERE}\nAfter\n\n[^a]: ```\n  NoteA\n  ```\n")).pages[0]
+    note, after = baselines(page).last(2)
+    assert_operator note - after, :>, 20
+  end
+
+  # The rule and the note fit in the last lines of the page.
+  def test_the_notes_use_the_room_that_is_left
+    drawn = pages("A[^a]\n\n#{"Line\n\n" * 40}#{HERE}\n[^a]: NoteA\n")
+    assert_equal 1, drawn.size
+  end
+
+  def test_the_notes_find_room_beside_and_below_a_float
+    Dir.mktmpdir do |dir|
+      File.binwrite("#{dir}/a.png", ["89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da6364f8cf500f000386018" \
+                                     "05a347d6b0000000049454e44ae426082"].pack("H*"))
+      File.write("#{dir}/a.crv", "A[^a]\n\n![x](a.png)\n\n#{HERE}\n[^a]: NoteA\n")
+      bytes = Carve::Hexapdf.render_from_file("#{dir}/a.crv", styles: { "image" => { position: :float, width: 505, height: 60 } })
+      assert_equal 1, document(bytes).pages.count
+    end
   end
 
   def test_text_after_the_notes_keeps_a_gap

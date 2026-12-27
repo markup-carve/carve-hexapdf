@@ -429,7 +429,7 @@ module Carve
 
       # Draws what the caller yields and then the blocks, the first of them on
       # the same page if it has room there.
-      def with_first_block(blocks, target)
+      def with_first_block(blocks, target, style: nil)
         first, *rest = blocks
         if first.nil? || page_break?(first)
           yield target
@@ -440,7 +440,7 @@ module Carve
           yield cont
           block(first, cont)
         end
-        emit_box(keep_together(group), target)
+        emit_box(keep_together(group, style: style), target)
         rest.each { |blk| block(blk, target) }
       end
 
@@ -1367,30 +1367,31 @@ module Carve
         end
 
         # A container drops the margins at its edges.
-        margin = [opener_text?(directive) ? 0 : 14, 0]
-        if first && first[:type] != "paragraph"
-          rest = []
-          group = collect_boxes { |cont| footnotes_opener(directive, cont) && rest = start_footnote(note, cont) }
-          emit_box(keep_together(group, style: { margin: [*margin, 0] }), target)
-          return rest.each { |blk| block(blk, target) }
-        end
-
-        opener = keep_together(collect_boxes { |cont| footnotes_opener(directive, cont) }, style: { margin: [*margin, 6] })
-        line = @layout.formatted_text_box([{ text: "#{note[:number]}. " }], **footnote_style(note))
-        @c.new_page unless room_for?(opener, line)
-        emit_box(opener, target)
-        render_footnote(note, target)
+        margin = [opener_text?(directive) ? 0 : 14, 0, 0]
+        opener = keep_together(collect_boxes { |cont| footnotes_opener(directive, cont) }, style: { margin: margin })
+        rest = []
+        boxes = collect_boxes { |cont| rest = start_footnote(note, cont) }
+        @c.new_page unless room_for?(opener, boxes.first)
+        [opener, *boxes].each { |box| emit_box(box, target) }
+        rest.each { |blk| block(blk, target) }
       end
 
       def collect_boxes(&) = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout, &)
 
-      # Whether the boxes fit below what the page holds. An empty page is all there is.
-      def room_for?(*boxes)
+      # Whether the box and the start of the next one fit below what the page
+      # holds. An empty page is all there is.
+      def room_for?(box, following)
+        return true if @c.page_empty?
+
         frame = @c.frame.dup
-        @c.page_empty? || boxes.all? do |box|
-          fitted = frame.fit(box)
-          fitted.success? && (frame.remove_area(fitted.mask) || true)
+        until (fitted = frame.fit(box)).success?
+          return false unless frame.find_next_region
         end
+        frame.remove_area(fitted.mask)
+        while frame.fit(following).failure?
+          return false unless frame.find_next_region
+        end
+        true
       end
 
       def footnotes_opener(node, target)
@@ -1414,7 +1415,8 @@ module Carve
           runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
           target.formatted_text(runs, **style)
         else
-          with_first_block([first].compact, target) { |cont| cont.formatted_text(runs, **style) }
+          gap = { margin: [0, 0, BLOCK_GAP] } if @notes_directive && rest.empty? && note.equal?(@footnotes.last)
+          with_first_block([first].compact, target, style: gap) { |cont| cont.formatted_text(runs, **style) }
         end
         rest
       end
