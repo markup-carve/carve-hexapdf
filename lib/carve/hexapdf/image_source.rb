@@ -10,6 +10,27 @@ module Carve
     # HexaPDF also draws the first page of a PDF given as an image, so an
     # unrestricted path would copy a readable document into the output.
     class ImageSource
+      PNG_SIGNATURE = "\x89PNG\r\n\x1A\n".b
+
+      # HexaPDF reads the image data of a PNG only when it writes the PDF, up to
+      # the chunk after it, and raises there when the file ends too early.
+      def self.truncated_png?(source)
+        return File.open(source, "rb") { |io| truncated_png?(io) } if source.is_a?(String)
+
+        source.rewind
+        return false unless source.read(8) == PNG_SIGNATURE
+
+        in_data = false
+        while (header = source.read(8)) && header.bytesize == 8
+          length, type = header.unpack("Na4")
+          return false if in_data && type != "IDAT"
+
+          in_data = type == "IDAT"
+          source.seek(length + 4, IO::SEEK_CUR)
+        end
+        true
+      end
+
       def initialize(base: nil, roots: nil)
         @base = File.expand_path(base || Dir.pwd)
         @roots = (roots || [@base]).map { |root| real_root(root) }

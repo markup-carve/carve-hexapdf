@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "atomic_drawing"
 require_relative "image_source"
 
 require "stringio"
@@ -58,7 +59,7 @@ module Carve
       def initialize(composer, base_font: nil, code_font: nil,
                      link_color: nil, highlight_color: nil, styles: nil, renderers: nil,
                      images: ImageSource.new)
-        @c = composer
+        @c = composer.extend(AtomicDrawing)
         @images = images
         @layout = composer.document.layout
         @styles = StyleMap.new(style_sugar(base_font: base_font, code_font: code_font,
@@ -85,10 +86,13 @@ module Carve
 
       # HexaPDF raises when a box does not fit on an empty page, and Ruby when
       # blocks nest too deep. Such a block is drawn as its plain text.
-      def draw(node)
-        yield
+      def draw(node, &)
+        noted = @footnotes.size
+        @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
         warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
+        @footnotes.slice!(noted..)
+        @footnote_numbers.delete_if { |_, number| number > noted }
         text = plain_text(node)
         return if text.empty?
 
@@ -99,17 +103,46 @@ module Carve
       DEFAULT_PLAIN_FONT = "Times"
       private_constant :DEFAULT_PLAIN_FONT
 
-      # Iterative, since the tree may be too deep to recurse into.
+      # Inlines whose text is not in a field +plain_text+ reads.
+      PLAIN_INLINES = %w[autolink symbol emoji mention tag citation_group abbreviation caption_number].freeze
+      private_constant :PLAIN_INLINES
+
+      # Iterative, since the tree may be too deep to recurse into. The endnotes
+      # have no type and are drawn last, so a note in one gets no number.
       def plain_text(node)
+        numbered = !node[:type].nil?
         stack = [node]
         out = +""
         until stack.empty?
           item = stack.pop
+          next if Anchors::UNDRAWN.include?(item[:type]) || (numbered && item[:type] == "footnote")
+
+          if PLAIN_INLINES.include?(item[:type]) || (note_reference?(item) ? numbered : item[:type] == "xref")
+            out << inline_runs([item]).map { |part| part[:text] }.join
+            next
+          end
+          out << unnumbered_reference(item) if note_reference?(item) && item[:key]
+          out << item[:href].to_s if item[:type] == "link" && Array(item[:children]).empty?
           out << (item[:value] || item[:alt] || item[:glyph]).to_s
           out << " " if %w[soft_break hard_break paragraph cell_paragraph heading code_block].include?(item[:type])
-          %i[caption children title].each { |key| stack.concat(Array(item[key].is_a?(Hash) ? [item[key]] : item[key]).grep(Hash).reverse) }
+          stack.concat(plain_parts(item).reverse)
         end
         out.strip
+      end
+
+      def note_reference?(node)
+        %w[footnote_ref inline_footnote].include?(node[:type]) || (node[:type] == "xref" && node[:namespace] == "footnote")
+      end
+
+      def unnumbered_reference(node)
+        number = @footnote_numbers[node[:key].to_s]
+        number ? "[#{number}]" : "[^#{node[:key]}]"
+      end
+
+      def plain_parts(node)
+        body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
+        ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
+        [node[:title], body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -503,7 +536,7 @@ module Carve
       def thematic_break(node, target)
         attrs = node[:attrs]
         if attrs.is_a?(Hash) && Array(attrs[:classes]).map(&:to_s).include?("page-break")
-          target.new_page if target.respond_to?(:new_page) && !page_empty?(target)
+          target.new_page if target.respond_to?(:new_page) && !target.page_empty?
           return
         end
 
@@ -512,16 +545,13 @@ module Carve
         target.box(:base, height: height, style: style.merge(anchor_style))
       end
 
-      # Nothing drawn yet: the frame cannot tell, since a float or an unmasked
-      # box draws without moving +y+ or cutting the frame shape.
-      def page_empty?(composer)
-        composer.canvas.contents.empty?
-      end
-
       # The image as a PDF object, or nil with a warning for a file or data: URI
       # HexaPDF cannot read (SVG, WebP, a damaged file).
       def load_image(source, src)
-        source && @c.document.images.add(source)
+        return unless source
+        raise ::HexaPDF::Error, "incomplete PNG data" if ImageSource.truncated_png?(source)
+
+        @c.document.images.add(source)
       rescue StandardError => e
         warn "carve-hexapdf: image not drawn, #{e.message}: #{src.to_s[0, 80].inspect}"
         nil
