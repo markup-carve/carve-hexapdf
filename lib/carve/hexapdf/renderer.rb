@@ -158,7 +158,8 @@ module Carve
       def plain_parts(node)
         body = node[:type].to_s.end_with?("_extension") ? extension_content(node) : node[:children]
         ruby = Array(node[:pairs]).flat_map { |pair| [*pair[:base], { value: "(" }, *pair[:annotation], { value: ")" }] }
-        [node[:title], body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
+        label = { value: " #{node[:groupLabel]} " } if node[:groupLabel]
+        [node[:title], label, body, ruby, node[:caption]].flat_map { |part| part.is_a?(Hash) ? [part] : Array(part) }.grep(Hash)
       end
 
       # ---- block dispatch ------------------------------------------------
@@ -395,10 +396,10 @@ module Carve
         end
       end
 
-      # A directive places nothing here and is drawn as a div (C2-H-158).
+      # A directive places nothing here and is drawn as a div (C2-H-158), without
+      # a container, since a page break in its body needs the page.
       def directive(node, target)
-        return div(node, target) if opener_text?(node)
-
+        opener_text(node[:title], node[:groupLabel], target, margin: [0, 0, 2])
         Array(node[:children]).each { |ch| block(ch, target) }
       end
 
@@ -1094,7 +1095,10 @@ module Carve
         item.merge!(style.except(:background_color))
         return unless color
 
-        background = ->(canvas, text) { canvas.fill_color(color).rectangle(0, 0, text.width, text.height).fill }
+        alpha = style[:background_alpha] || 1
+        background = lambda do |canvas, text|
+          canvas.opacity(fill_alpha: alpha).fill_color(color).rectangle(0, 0, text.width, text.y_max - text.y_min).fill
+        end
         item[:underlays] = [background, *item[:underlays]]
       end
 
@@ -1104,7 +1108,7 @@ module Carve
         layer = link_layer(href)
         return unless layer
 
-        item.merge!(run_style("link"))
+        item.merge!(run_style("link")) { |key, own, link| key == :underlays ? [*own, *link] : link }
         # A new array, since HexaPDF adds to the one the style shares.
         item[:overlays] = [*item[:overlays], layer]
       end
@@ -1276,15 +1280,23 @@ module Carve
           else
             first, *rest = fn[:blocks]
             runs = [{ text: "#{fn[:number]}. " }]
-            if first && first[:type] == "paragraph"
-              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
+            if first && first[:type] != "paragraph"
+              emit_box(numbered_block(runs, first, style), target)
             else
-              rest.unshift(first) if first
+              runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) } if first
+              target.formatted_text(runs, **style)
             end
-            target.formatted_text(runs, **style)
             rest.each { |blk| block(blk, target) }
           end
         end
+      end
+
+      # The number stays on the page its first block starts on.
+      def numbered_block(number, node, style)
+        keep_together(::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
+          cont.formatted_text(number, **style)
+          block(node, cont)
+        end)
       end
 
       def base_font

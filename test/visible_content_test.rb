@@ -7,12 +7,13 @@ require "carve/hexapdf"
 # Endnote numbers, highlights, and the titles and labels of openers.
 class VisibleContentTest < Minitest::Test
   class Drawing < HexaPDF::Content::Processor
-    attr_reader :strings, :fills
+    attr_reader :strings, :fills, :alphas
 
     def initialize
       super
       @strings = []
       @fills = []
+      @alphas = []
     end
 
     def show_text(str)
@@ -23,6 +24,7 @@ class VisibleContentTest < Minitest::Test
     def append_rectangle(left, bottom, width, height)
       corner = graphics_state.ctm.evaluate(left, bottom)
       @fills << [graphics_state.fill_color.components, *corner, width, height]
+      @alphas << graphics_state.fill_alpha
     end
   end
 
@@ -68,6 +70,41 @@ class VisibleContentTest < Minitest::Test
     assert_equal ["t", "https://a.org"], doc.pages[0][:Annots].map { |annot| annot[:Dest] || annot[:A][:URI] }
   end
 
+  def test_a_raised_highlight_stays_below_the_line_above
+    fills = highlights("ggg\\\n{=x{^hi^} y=}\n")
+    assert_equal 3, fills.size
+    assert_in_delta fills[0][2] + fills[0][4], fills[1][2] + fills[1][4], 4
+  end
+
+  def test_the_opacity_of_a_highlight_is_its_own
+    link = { "link" => { fill_alpha: 0.0 } }
+    assert_equal [1], draw("[hello](https://a.org){=hi=}\n", styles: link).alphas
+    assert_equal [0.2], draw("{=hi=}\n", styles: { "highlight" => { background_alpha: 0.2 } }).alphas
+  end
+
+  def test_a_link_style_with_underlays_keeps_the_highlight
+    drawn = 0
+    styles = { "link" => { underlays: [->(*) { drawn += 1 }] } }
+    assert_equal 1, highlights("{=[a](https://a.org)=}\n", styles: styles).size
+    assert_equal 1, drawn
+  end
+
+  def test_an_endnote_number_stays_with_its_block
+    bytes = Carve::Hexapdf.render("a[^a]\n\n[^a]: > One\n", page_size: [0, 0, 595, 150])
+    pages = HexaPDF::Document.new(io: StringIO.new(bytes)).pages.map do |page|
+      Drawing.new.tap { |drawing| page.process_contents(drawing) }.strings
+    end
+    assert_equal %w[1. One], pages.last.map(&:strip)
+  end
+
+  def test_a_page_break_in_a_titled_directive
+    page_break = "{.page-break}\n***\n"
+    ['"T"', "[L]", ""].each do |opener|
+      bytes = Carve::Hexapdf.render("::: toc #{opener}\na\n\n#{page_break}\nb\n:::\n")
+      assert_equal 2, HexaPDF::Document.new(io: StringIO.new(bytes)).pages.count, opener
+    end
+  end
+
   def test_labels_and_titles_are_drawn_before_the_body
     assert_equal %w[A First], strings("::: tabs [A]\nFirst\n:::\n")
     assert_equal %w[T A First], strings("::: tabs \"T\" [A]\nFirst\n:::\n")
@@ -79,8 +116,7 @@ class VisibleContentTest < Minitest::Test
 
   def test_a_label_survives_the_plain_text_fallback
     drawn = nil
-    capture_io { drawn = strings("#{'> ' * 40}::: tabs [Label]\n#{'> ' * 40}body\n#{'> ' * 40}:::\n") }
-    assert_includes drawn.join, "Label"
-    assert_includes drawn.join, "body"
+    capture_io { drawn = strings("#{'> ' * 40}::: tabs \"Title\" [Label]\n#{'> ' * 40}body\n#{'> ' * 40}:::\n") }
+    assert_equal %w[Title Label body], drawn.join.split
   end
 end
