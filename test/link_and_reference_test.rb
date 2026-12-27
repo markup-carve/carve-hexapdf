@@ -65,9 +65,10 @@ class LinkAndReferenceTest < Minitest::Test
 
   def test_an_overlay_of_the_link_style_is_drawn
     drawn = 0
-    styles = { "link" => { overlays: [->(*) { drawn += 1 }] } }
-    assert_equal ["https://a.org"], links("[a](https://a.org)\n", styles: styles)
-    assert_equal 1, drawn
+    styles = { "link" => { overlays: [->(*) { drawn += 1 }].freeze } }
+    assert_equal ["https://a.org", "https://b.org"], links("[a](https://a.org) [b](https://b.org)\n", styles: styles)
+    assert_equal ["Top"], links("[a](#Top)\n\n# Top\n", styles: styles)
+    assert_equal 3, drawn
   end
 
   def test_an_email_autolink_hides_its_scheme

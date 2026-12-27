@@ -970,7 +970,8 @@ module Carve
         return unless layer
 
         item.merge!(run_style("link"))
-        layer.last.key?(:uri) ? item[:link] = href : item[:overlays] = [layer]
+        # A new array, since HexaPDF adds to the one the style shares.
+        item[:overlays] = [*item[:overlays], layer]
       end
 
       def link_layer(href)
