@@ -1348,23 +1348,25 @@ module Carve
       end
 
       # Emit collected footnotes as a numbered endnote section under a short
-      # separator rule, mirroring how the HTML renderer relocates footnotes. The
-      # title and label of a directive stay on the page of the first note.
-      def render_footnotes(target, opener = {})
+      # separator rule, mirroring how the HTML renderer relocates footnotes. What
+      # opens the notes of a directive stays on the page the first note starts on.
+      def render_footnotes(target, directive = nil)
         return if @footnotes.empty?
 
-        first = @footnotes.first
-        if opener_text?(opener) && !page_break?({ children: first[:blocks] })
+        first, *others = @footnotes
+        if directive && !page_break?(Array(first[:blocks]).first || {})
+          rest = []
           group = ::HexaPDF::Document::Layout::ChildrenCollector.collect(@layout) do |cont|
-            footnotes_opener(opener, cont)
-            render_footnote(first, cont)
+            footnotes_opener(directive, cont)
+            rest = start_footnote(first, cont)
           end
           emit_box(keep_together(group), target)
-          return @footnotes.drop(1).each { |fn| render_footnote(fn, target) }
+          rest.each { |blk| block(blk, target) }
+        else
+          footnotes_opener(directive || {}, target)
+          render_footnote(first, target)
         end
-
-        footnotes_opener(opener, target)
-        @footnotes.each { |fn| render_footnote(fn, target) }
+        others.each { |fn| render_footnote(fn, target) }
       end
 
       def footnotes_opener(node, target)
@@ -1374,22 +1376,24 @@ module Carve
       end
 
       def render_footnote(note, target)
+        start_footnote(note, target).each { |blk| block(blk, target) }
+      end
+
+      # Draws the number and the first block of a note and returns the blocks after it.
+      def start_footnote(note, target)
         style = style_for("footnote")
-        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && note.equal?(@footnotes.last)
+        first, *rest = note[:blocks]
+        style[:margin] = margin_before_text(style[:margin]) if @notes_directive && rest.empty? && note.equal?(@footnotes.last)
         runs = [{ text: "#{note[:number]}. " }]
         if note[:inline]
-          runs += inline_runs(note[:inline], font_family: style[:font])
-          return target.formatted_text(runs, **style)
-        end
-
-        first, *rest = note[:blocks]
-        if first && first[:type] == "paragraph"
+          target.formatted_text(runs + inline_runs(note[:inline], font_family: style[:font]), **style)
+        elsif first && first[:type] == "paragraph"
           runs += @anchors.within(first) { inline_runs(first[:children], font_family: style[:font]) }
           target.formatted_text(runs, **style)
-          rest.each { |blk| block(blk, target) }
         else
-          with_first_block(note[:blocks], target) { |cont| cont.formatted_text(runs, **style) }
+          with_first_block([first].compact, target) { |cont| cont.formatted_text(runs, **style) }
         end
+        rest
       end
 
       # Notes at a directive have text below them.

@@ -67,6 +67,24 @@ class FootnotesDirectiveTest < Minitest::Test
     end
   end
 
+  def test_the_separator_and_the_link_target_stay_with_the_first_note
+    (38..45).each do |count|
+      doc = document(Carve::Hexapdf.render("A[^a] [see](#notes)\n\n#{"Line\n\n" * count}{#notes}\n#{HERE}\n#{NOTES}"))
+      note = doc.pages.find { |page| page.contents.include?("NoteA") }
+      assert_equal note, doc.destinations["notes"][0], count
+    end
+  end
+
+  # The first note alone is longer than a page, but not its first paragraph.
+  def test_the_title_stays_with_the_start_of_a_long_note
+    long = "[^a]: NoteA\n#{"\n  More\n" * 60}"
+    (38..45).each do |count|
+      drawn = pages("A[^a]\n\n#{"Line\n\n" * count}::: footnotes \"Notes\"\n:::\n\n#{long}")
+      assert_includes drawn.find { |page| page.include?("Notes") }, "NoteA", count
+      assert_equal 60, drawn.join.scan("More").size
+    end
+  end
+
   def test_the_directive_of_an_included_file_prints_the_notes
     Dir.mktmpdir do |dir|
       File.write("#{dir}/child.crv", "Child[^b]\n\n#{HERE}\n[^b]: NoteB\n")
