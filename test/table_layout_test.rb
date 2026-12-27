@@ -21,8 +21,8 @@ class TableLayoutTest < Minitest::Test
     alias show_text_with_positioning show_text
   end
 
-  def draw(source)
-    HexaPDF::Document.new(io: StringIO.new(Carve::Hexapdf.render(source)))
+  def draw(source, **opts)
+    HexaPDF::Document.new(io: StringIO.new(Carve::Hexapdf.render(source, **opts)))
   end
 
   # The strings of each page as [string, x, y].
@@ -68,6 +68,19 @@ class TableLayoutTest < Minitest::Test
       assert_equal %w[A B C], drawn.map(&:first), widths.join(",")
       assert_equal 1, drawn.map(&:last).uniq.size
     end
+  end
+
+  def test_a_column_shrunk_for_another_keeps_the_least_width
+    xs = starts("{widths=\"1,1,1,1,7,89\"}\n| W | W | W | W | W | W |\n")
+    assert_equal [0.07] * 5, xs.each_cons(2).map { |a, b| (b - a).round(2) }
+  end
+
+  def test_widths_without_room_for_the_content_are_ignored
+    source = "{widths=\"5,95\"}\n| i^[n] | B |\n| W | C |\n"
+    narrow = nil
+    _, err = capture_io { narrow = pages(draw(source, page_size: :A5)) }
+    assert_equal pages(draw(source.lines.drop(1).join, page_size: :A5)), narrow
+    refute_includes err, "plain text"
   end
 
   def test_a_row_is_a_link_target

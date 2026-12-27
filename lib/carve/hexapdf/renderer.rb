@@ -89,18 +89,31 @@ module Carve
 
       # HexaPDF raises when a box does not fit on an empty page, and Ruby when
       # blocks nest too deep. Such a block is drawn as its plain text.
+      # Column widths can make a block fail that has room without them.
       def draw(node, &)
         noted = @footnotes.size
+        @widths_used = false
         @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
-        warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
         @footnotes.slice!(noted..)
         @footnote_numbers.delete_if { |_, number| number > noted }
+        if @widths_used && !@ignore_widths && e.is_a?(::HexaPDF::Error)
+          return without_widths { draw(node, &) }
+        end
+
+        warn "carve-hexapdf: #{node[:type] || 'footnotes'} drawn as plain text: #{e.message}"
         text = plain_text(node)
         return if text.empty?
 
         font = DEFAULT_PLAIN_FONT
         @c.text(drawable_text(text, font), font: font, font_size: 10, margin: [0, 0, BLOCK_GAP])
+      end
+
+      def without_widths
+        @ignore_widths = true
+        yield
+      ensure
+        @ignore_widths = false
       end
 
       DEFAULT_PLAIN_FONT = "Times"
@@ -691,20 +704,35 @@ module Carve
       # a negative number. Columns without one split what is left.
       def column_widths(node, rows)
         widths = Array(node[:columns]).map { |column| (column || {})[:width] }
-        return if widths.none?
+        return if widths.none? || @ignore_widths
 
+        @widths_used = true
         widths = Array.new(rows.flatten.map { |o| o[:col] + o[:col_span] }.max) { |col| widths[col] }
         rest = (1 - widths.compact.sum) / [widths.count(nil), 1].max.to_f
         shares = widths.map { |width| width || [rest, 0].max }
         total = shares.sum
         shares.map! { |share| share / total }
         least = [MIN_COLUMN_SHARE, 1.0 / shares.size].min
-        narrow, wide = shares.partition { |share| share < least }
-        room = (1 - narrow.size * least) / wide.sum
-        shares.map { |share| -(share < least ? least : share * room) }
+        raise_narrow(shares, least).map(&:-@)
       end
 
-      # A cell without room for one character would make the whole table plain text.
+      # Raising one column takes room from the others, which can get too narrow
+      # in turn.
+      def raise_narrow(shares, least)
+        fixed = shares.map { |share| share < least }
+        loop do
+          wide = shares.each_index.reject { |col| fixed[col] }
+          return shares.map { least } if wide.empty?
+
+          room = (1 - (shares.size - wide.size) * least) / wide.sum { |col| shares[col] }
+          narrow = wide.select { |col| shares[col] * room < least }
+          return shares.each_with_index.map { |share, col| fixed[col] ? least : share * room } if narrow.empty?
+
+          narrow.each { |col| fixed[col] = true }
+        end
+      end
+
+      # Room for a character of the default font on common page sizes.
       MIN_COLUMN_SHARE = 0.07
 
       # A cell holds cell paragraphs (or blocks); a table cell draws one run of
