@@ -12,8 +12,10 @@ Carve source is parsed with [`Carve.parse`](https://github.com/markup-carve/carv
   map to bold / italic font variants, `` `code` `` to a monospace font, links to
   a colored run with a clickable overlay. A link to an id in the same document
   (`[text](#id)`, `</#id>`) jumps to its place in the PDF, and one to an id the
-  document does not have is drawn as plain text. A reference without a
-  definition (`[text][key]`) keeps its brackets and its key.
+  document does not have is drawn as plain text. A cross-reference (`</#id>`)
+  prints the text of its heading, or the label and number of its caption
+  (`Figure 1`, `Figure 1b` for a panel). A reference without a definition
+  (`[text][key]`) keeps its brackets and its key.
 - **Block** nodes map to HexaPDF boxes: headings and paragraphs to text boxes,
   lists to list boxes (ordered / unordered / task), tables to table boxes,
   block quotes / divs / admonitions to styled containers, and images to image
@@ -46,7 +48,7 @@ require "carve/hexapdf"
 
 # Carve syntax note: *...* is STRONG (bold), /.../ is EMPHASIS (italic).
 pdf_bytes = Carve::Hexapdf.render(<<~CRV)
-  # Report
+  = Report
 
   A paragraph with *bold*, /italic/, `code`, and a [link](https://example.com).
 
@@ -56,10 +58,10 @@ pdf_bytes = Carve::Hexapdf.render(<<~CRV)
 CRV
 
 # Write straight to a file:
-Carve::Hexapdf.render_file("# Hello", "hello.pdf")
+Carve::Hexapdf.render_file("= Hello", "hello.pdf")
 
 # Render an already-parsed / transformed AST:
-ast = Carve.parse("# From AST")
+ast = Carve.parse("= From AST")
 pdf_bytes = Carve::Hexapdf.render_ast(ast)
 ```
 
@@ -121,8 +123,7 @@ file too. The navigation extensions (`carve.headingNumbers`,
 `carve.externalLinks`, `carve.headingLevelShift`, `carve.headingReference`,
 `carve.linkPolicy`) are document transforms: they edit the view the engine
 renders, not the parse tree, so with `extensions:` set the PDF is drawn from
-that view. An extension node this renderer has no drawing for prints its
-children or its fallback.
+that view. Any other extension prints the fallback the engine gives it.
 
 ### Images
 
@@ -268,8 +269,7 @@ A thematic break with the class `page-break` (`{.page-break}` on the line above
 
 ### Composite figures
 
-A bare `::: figure` container is one figure of ordered panels (Carve PART 9
-section 4c):
+A bare `::: figure` container is one figure of ordered panels:
 
 ```
 {.columns-2}

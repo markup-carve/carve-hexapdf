@@ -16,7 +16,7 @@ gem install carve-hexapdf
 
 ```ruby
 require "carve/hexapdf"
-Carve::Hexapdf.render_file("# Hello", "hello.pdf")
+Carve::Hexapdf.render_file("= Hello", "hello.pdf")
 ```
 
 ## Documentation

@@ -13,8 +13,8 @@ require_relative "hexapdf/renderer"
 module Carve
   # Render Carve markup to PDF using the pure-Ruby HexaPDF layout engine.
   #
-  #   pdf_bytes = Carve::Hexapdf.render("# Hello *world*")
-  #   Carve::Hexapdf.render_file("# Report", "out.pdf")
+  #   pdf_bytes = Carve::Hexapdf.render("= Hello *world*")
+  #   Carve::Hexapdf.render_file("= Report", "out.pdf")
   #
   # The Carve source is parsed with +Carve.parse+ (from the carve-lang gem) and
   # the resulting AST is walked by {Renderer}, which drives a
