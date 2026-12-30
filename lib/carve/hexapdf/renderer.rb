@@ -6,6 +6,7 @@ require_relative "image_source"
 require "stringio"
 
 require_relative "anchors"
+require_relative "cross_references"
 require_relative "source_text"
 require_relative "style_map"
 require_relative "line_wrapping"
@@ -72,6 +73,7 @@ module Carve
                                            styles: styles))
         @renderers = renderers || {}
         @anchors = Anchors.new({})
+        @references = CrossReferences.new({})
         @drawable = {}
         @warned = {}
       end
@@ -84,6 +86,7 @@ module Carve
         @inline_note_numbers = {}.compare_by_identity
         @notes_directive = place_footnotes(doc)
         @anchors = Anchors.new(doc)
+        @references = CrossReferences.new(doc)
         Array(doc[:children]).each { |node| draw(node) { block(node, @c) } }
         draw({ children: note_bodies }) { render_footnotes(@c) } unless @notes_directive
         @anchors.finish(@c.document)
@@ -201,8 +204,9 @@ module Carve
         when "include"          then include_node(node, target)
         when "block_image", "image" then image_block(node, target)
         when "block_extension"  then container_of(extension_content(node), target)
-        when "raw_block", "comment", "abbreviation_def", "snippet_definition"
-          # No meaningful PDF form - drop. A snippet definition renders nothing (C2-H-214).
+        when "leaf_extension"   then emit_paragraph(node[:children], target)
+        when "raw_block", "comment", "abbreviation_def", "snippet_definition", "citation_definition"
+          # No meaningful PDF form - drop. Definitions render nothing (C2-H-214, C2-A-119).
         else
           if inline_children?(node[:children])
             emit_paragraph(node[:children], target)
@@ -524,12 +528,7 @@ module Carve
         end
       end
 
-      # An extension this renderer does not implement prints the fallback it
-      # promised (C2-X-023), or its children when it has none.
-      def extension_content(node)
-        children = Array(node[:children])
-        children.empty? ? Array(node[:fallback]) : children
-      end
+      def extension_content(node) = CrossReferences.extension_content(node)
 
       # A composite figure (PART 9 section 4c) is ONE float. Its panels, the
       # stray content preserved between them and the group caption are laid out
@@ -950,7 +949,7 @@ module Carve
         # own presentation has no PDF form, so emit what it wraps. carve-js
         # renders `:kbd[Ctrl]` as `Ctrl` in plain text.
         when "inline_extension" then inline_extension(node, ctx, out)
-        when "mention"  then out << run("@#{node[:target]}", ctx)
+        when "mention"  then out << run(node[:label] || "@#{node[:target]}", ctx)
         when "tag"      then out << run("##{node[:name]}", ctx)
         # `footnote_ref` is `[^label]` and `inline_footnote` is `^[body]`.
         # Both used to publish as `footnote`, which is the BLOCK definition's
@@ -962,15 +961,15 @@ module Carve
         when "citation_group" then out << run(node[:raw].to_s, ctx)
         when "abbreviation"   then out << run(node[:key].to_s, ctx)
         # A cross-reference (`</#id>`). A resolved one carries `href` and draws
-        # as a link over its key; an unresolved one has no `href` and is drawn
-        # in its source spelling, as the HTML writer renders it.
+        # as a link over the text of its target; an unresolved one has no `href`
+        # and is drawn in its source spelling, as the HTML writer renders it.
         when "xref"
           if node[:namespace] == "footnote"
             footnote_reference(node, ctx, out)
           elsif node[:href].to_s.empty?
             out << run("</##{node[:key]}>", ctx)
           else
-            out << run(node[:key].to_s, link_ctx(ctx, node))
+            emit_children({ children: @references.inlines(node) }, link_ctx(ctx, node), out)
           end
         when "insert" then emit_children(node, ctx.merge(underline: true), out)
         when "delete" then emit_children(node, ctx.merge(strike: true), out)
@@ -1489,10 +1488,11 @@ module Carve
       end
 
       INLINE_TYPES = %w[
-        text emphasis code link image span math raw_inline emoji autolink
-        cross_ref caption_number mention tag citation_group inline_extension
-        abbreviation footnote soft_break hard_break insert delete
-        critic_comment
+        text emphasis strong underline strike superscript subscript highlight
+        small_caps code link image span math literal_inline raw_inline symbol emoji
+        autolink xref caption_number mention tag citation_group inline_extension
+        abbreviation footnote_ref inline_footnote soft_break hard_break
+        non_breaking_space smart_punctuation ruby insert delete critic_comment
       ].freeze
     end
   end

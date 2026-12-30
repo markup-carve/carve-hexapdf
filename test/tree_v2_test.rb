@@ -28,9 +28,10 @@ class TreeV2Test < Minitest::Test
     assert_includes out, "3."
   end
 
-  def test_a_resolved_cross_reference_draws_its_key
+  def test_a_resolved_cross_reference_draws_the_text_of_its_heading
     out = strings("{#plan}\n= Plan\n\nSee </#plan>.\n")
-    assert_includes out, "plan"
+    assert_equal 2, out.count("Plan")
+    refute_includes out, "plan"
   end
 
   def test_a_0_1_tree_from_the_engine_is_refused_with_a_clear_error

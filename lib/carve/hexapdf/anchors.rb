@@ -9,7 +9,7 @@ module Carve
     # ends up, whatever page it is laid out on.
     class Anchors
       # Nodes that draw nothing, so a link to one is plain text.
-      UNDRAWN = %w[raw_block raw_inline comment critic_comment abbreviation_def snippet_definition].freeze
+      UNDRAWN = %w[raw_block raw_inline comment critic_comment abbreviation_def snippet_definition citation_definition].freeze
 
       def initialize(tree)
         ids = {}
