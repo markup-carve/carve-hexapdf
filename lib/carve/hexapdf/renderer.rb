@@ -971,7 +971,9 @@ module Carve
           elsif node[:href].to_s.empty?
             out << run("</##{node[:key]}>", ctx)
           else
-            emit_children({ children: @references.inlines(node) }, link_ctx(ctx, node), out)
+            # One run, since HexaPDF makes a link of each.
+            runs = inline_runs(@references.inlines(node), **link_ctx(ctx, node))
+            out << runs.first.merge(text: runs.map { |part| part[:text] }.join)
           end
         when "insert" then emit_children(node, ctx.merge(underline: true), out)
         when "delete" then emit_children(node, ctx.merge(strike: true), out)

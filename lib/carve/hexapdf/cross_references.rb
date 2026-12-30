@@ -32,7 +32,8 @@ module Carve
       def inlines(xref)
         id = Anchors.fragment(xref[:href])
         nodes, cost = @targets.key?(id) ? (@texts[id] ||= priced(text(@targets[id]))) : [[], 0]
-        return [text_node(xref[:key])] if cost.zero? || cost > @budget
+        return [text_node(xref[:key])] if cost.zero?
+        return over_budget(xref) if cost > @budget
 
         @budget -= cost
         nodes
@@ -47,8 +48,16 @@ module Carve
 
       private
 
+      # The cost of a text is its size in HTML.
       def priced(nodes)
-        [nodes, nodes.sum { |node| (node[:value] || node[:glyph] || node[:source] || "\u00A0").to_s.bytesize }]
+        text = nodes.map { |node| node[:value] || node[:glyph] || node[:source] || "\u00A0" }.join
+        [nodes, text.bytesize + 4 * text.count("&") + 3 * text.count("<>")]
+      end
+
+      def over_budget(xref)
+        warn "carve-hexapdf: derived-text-budget: cross-references print their id, the text of their targets is too long" unless @warned
+        @warned = true
+        [text_node(xref[:key])]
       end
 
       # The first node with an id is its target (C2-A-039).
@@ -101,16 +110,9 @@ module Carve
       def text((content, number))
         return leaves(content) unless number
 
-        label = without_trailing_space(leaves(content, symbols: true))
+        label = leaves(content, symbols: true)
+        label.pop if label.last && label.last[:type] == "text" && label.last[:value].rstrip!&.empty?
         [*label, text_node(label.empty? ? number : " #{number}")]
-      end
-
-      def without_trailing_space(nodes)
-        *rest, last = nodes
-        return nodes if last.nil? || last[:type] == "smart_punctuation"
-
-        value = last[:value].to_s.rstrip
-        value.empty? ? without_trailing_space(rest) : [*rest, text_node(value)]
       end
 
       # Iterative, since the tree may be too deep to recurse into. Only a label
@@ -131,7 +133,7 @@ module Carve
         out
       end
 
-      # Joined, so a heading of many parts costs one run for each reference.
+      # Joined, so two text nodes are never neighbors.
       def append(out, value)
         return if value.empty?
         return out << text_node(value) unless out.last && out.last[:type] == "text"
@@ -177,7 +179,8 @@ module Carve
             next if Anchors::UNDRAWN.include?(item[:type])
 
             yield item
-            stack.concat(item.values.reverse)
+            # An id outside the drawn fallback of an extension is no target.
+            stack.concat((item.key?(:fallback) ? item.except(:children, :slots) : item).values.reverse)
           when Array then stack.concat(item.reverse)
           end
         end

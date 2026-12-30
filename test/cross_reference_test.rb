@@ -82,7 +82,7 @@ class CrossReferenceTest < Minitest::Test
     heading = { type: "heading", level: 1, attrs: { id: "a" }, children: [{ type: "text", value: long }] }
     references = Carve::Hexapdf::CrossReferences.new({ type: "document", children: [heading] })
     xref = { type: "xref", key: "k", href: "#a" }
-    assert_equal [600_000, 1], Array.new(2) { references.inlines(xref).sum { |node| node[:value].size } }
+    capture_io { assert_equal [600_000, 1], Array.new(2) { references.inlines(xref).sum { |node| node[:value].size } } }
   end
 
   def test_a_deep_heading_gives_its_text
@@ -101,6 +101,33 @@ class CrossReferenceTest < Minitest::Test
     silent = Array.new(50) { { type: "xref", key: "a", href: "#a" } }
     parts = [{ type: "text", value: "X" }, *silent, { type: "strong", children: [{ type: "text", value: "Y" }] }]
     assert_equal [{ type: "text", value: "XY" }], references(*parts).inlines({ key: "a", href: "#a" })
+  end
+
+  def test_a_label_with_many_no_break_spaces_at_its_end_is_drawn
+    source = "{#q}\n> q\n^ Figure#{'\\ ' * 20_000}#: T\n\n"
+    label = Carve.parse(source)[:children].first
+    index = Carve::Hexapdf::CrossReferences.new({ type: "document", children: [label] })
+    assert_equal 20_002, index.inlines({ key: "q", href: "#q" }).size
+    assert_includes drawn("{#q}\n> q\n^ Figure\\ #: T\n\nSee </#q>.\n"), "See Figure  1."
+  end
+
+  def test_a_reference_is_one_link
+    bytes = Carve::Hexapdf.render("{#a}\n= It's a\\ b's x\n\n</#a>\n")
+    assert_equal 1, HexaPDF::Document.new(io: StringIO.new(bytes)).pages[0][:Annots].size
+  end
+
+  def test_the_budget_counts_html_and_is_reported_once
+    index = references({ type: "text", value: "&" * 90_000 })
+    texts = nil
+    _, err = capture_io { texts = Array.new(5) { index.inlines({ key: "k", href: "#a" }).first[:value].size } }
+    assert_equal [90_000, 90_000, 1, 1, 1], texts
+    assert_equal 1, err.scan("derived-text-budget").size
+  end
+
+  def test_an_id_outside_the_drawn_fallback_is_no_target
+    heading = ->(text) { { type: "heading", level: 1, attrs: { id: "a" }, children: [{ type: "text", value: text }] } }
+    extension = { type: "block_extension", name: "x.y", children: [heading.("Hidden")], fallback: [heading.("Shown")] }
+    assert_equal "ShownShown", tree(extension, paragraph({ type: "xref", key: "a", href: "#a" }))
   end
 
   def test_the_tree_keeps_its_text
