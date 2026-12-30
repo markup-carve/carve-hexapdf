@@ -107,7 +107,7 @@ class CrossReferenceTest < Minitest::Test
     source = "{#q}\n> q\n^ Figure#{'\\ ' * 20_000}#: T\n\n"
     label = Carve.parse(source)[:children].first
     index = Carve::Hexapdf::CrossReferences.new({ type: "document", children: [label] })
-    assert_equal 20_002, index.inlines({ key: "q", href: "#q" }).size
+    assert_equal " 1", index.inlines({ key: "q", href: "#q" }).last[:value]
     assert_includes drawn("{#q}\n> q\n^ Figure\\ #: T\n\nSee </#q>.\n"), "See Figure  1."
   end
 
@@ -130,6 +130,16 @@ class CrossReferenceTest < Minitest::Test
     assert_equal "ShownShown", tree(extension, paragraph({ type: "xref", key: "a", href: "#a" }))
   end
 
+  def test_panels_share_the_label_of_their_group
+    label = { type: "text", value: "L" * 1000 }
+    caption = { type: "caption", children: [paragraph(label, { type: "caption_number", n: 1 })] }
+    panels = Array.new(30) { |i| { type: "table", attrs: { id: "p#{i}" }, children: [] } }
+    index = Carve::Hexapdf::CrossReferences.new({ type: "document", children: [{ type: "figure_group", children: panels, caption: caption }] })
+    drawn = Array.new(30) { |i| index.inlines({ key: "k", href: "#p#{i}" }) }
+    assert_equal 1, drawn.map { |nodes| nodes.first.object_id }.uniq.size
+    assert_equal [" 1a", " 1z", " 1aa"], drawn.values_at(0, 25, 26).map { |nodes| nodes.last[:value] }
+  end
+
   def test_the_tree_keeps_its_text
     ast = Carve.parse("= A *b* c\n\nSee </#A-b-c>.\n")
     copy = Marshal.load(Marshal.dump(ast))
@@ -139,7 +149,7 @@ class CrossReferenceTest < Minitest::Test
 
   def test_a_no_break_space_counts_toward_the_budget
     index = references({ type: "non_breaking_space" }, { type: "text", value: "x" })
-    assert_equal(-3, index.budget.then { |before| index.inlines({ key: "a", href: "#a" }) && index.budget - before })
+    assert_equal(-7, index.budget.then { |before| index.inlines({ key: "a", href: "#a" }) && index.budget - before })
   end
 
   def test_a_block_drawn_a_second_time_keeps_its_reference_text

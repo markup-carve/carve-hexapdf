@@ -23,7 +23,7 @@ module Carve
       def initialize(tree)
         @budget = [BUDGET, BUDGET_FACTOR * tree[:srcByteLength].to_i].max
         @targets = {}
-        @texts = {}
+        @texts = {}.compare_by_identity
         walk(tree) { |node| add_targets(node) }
       end
 
@@ -31,12 +31,15 @@ module Carve
       # is unknown or the budget is spent.
       def inlines(xref)
         id = Anchors.fragment(xref[:href])
-        nodes, cost = @targets.key?(id) ? (@texts[id] ||= priced(text(@targets[id]))) : [[], 0]
+        content, number = @targets[id]
+        nodes, cost = @texts[content] ||= priced(number ? label(content) : leaves(content))
+        number = "#{' ' unless nodes.empty?}#{number}" if number
+        cost += number.to_s.bytesize
         return [text_node(xref[:key])] if cost.zero?
         return over_budget(xref) if cost > @budget
 
         @budget -= cost
-        nodes
+        number ? [*nodes, text_node(number)] : nodes
       end
 
       # What stands for an extension this renderer does not draw: the fallback a
@@ -51,7 +54,7 @@ module Carve
       # The cost of a text is its size in HTML.
       def priced(nodes)
         text = nodes.map { |node| node[:value] || node[:glyph] || node[:source] || "\u00A0" }.join
-        [nodes, text.bytesize + 4 * text.count("&") + 3 * text.count("<>")]
+        [nodes, text.bytesize + 4 * text.count("&\u00A0") + 3 * text.count("<>")]
       end
 
       def over_budget(xref)
@@ -107,12 +110,10 @@ module Carve
         nil
       end
 
-      def text((content, number))
-        return leaves(content) unless number
-
-        label = leaves(content, symbols: true)
-        label.pop if label.last && label.last[:type] == "text" && label.last[:value].rstrip!&.empty?
-        [*label, text_node(label.empty? ? number : " #{number}")]
+      def label(content)
+        nodes = leaves(content, symbols: true)
+        nodes.pop if nodes.last && nodes.last[:type] == "text" && nodes.last[:value].rstrip!&.empty?
+        nodes
       end
 
       # Iterative, since the tree may be too deep to recurse into. Only a label
