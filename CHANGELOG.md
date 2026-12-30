@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-31
+
+### Fixes
+
+- A cross-reference (`</#id>`) prints the text of its heading, or the label and number of its caption (`Figure 1`, `Figure 1b`). It printed the id (#107).
+- References inside an extension such as `:spoiler[...]` are resolved. A leaf extension line (`::name[...]`) keeps symbols, literal spans and other inline content that was dropped (#107).
+- A mention with a label prints the label, and citation definitions are no longer printed (#107).
+- A block that fits on no page is drawn once, as plain text. Rows appeared twice and blank pages were left behind (#100).
+- A PNG with cut-off data draws its alt text with a warning. It stopped the whole render (#100).
+- A link inside link text no longer replaces the outer target, links around embedded images and rendered formulas can be clicked, and email autolinks show the address without `mailto:` (#101).
+- An unresolved reference keeps its brackets, key and attributes, and an include that was not expanded is drawn as its complete directive (#101).
+- Code blocks and line blocks keep their indentation, and a line block no longer loses its content. An escaped space is drawn, so `10\ kg` no longer becomes `10kg` (#102).
+- Every task shows its own mark (`[/]`, `[?]`, `[-]`), ordered tasks keep their numbers, and items without a task keep their list marker. The number column grows with the widest number (#102).
+- Text joined by no-break spaces that is wider than its line breaks where the line is full. The render never finished (#102).
+- A table that continues on another page repeats its header text, which was blank from the second page on, and a link to the id of a table row leads to that row (#103).
+- Highlighted text has its background color, which `highlight_color:` and the `highlight` style control (#104).
+- Labels of divs, admonitions and directives, and the titles of directives, are drawn. An endnote that starts with a block has its number (#104).
+
+### Improvements
+
+- Ordered lists are numbered as written: `iv.`, `b)` and `3.` were all drawn as `1.`, `2.`, `3.` with a period (#106).
+- The first `::: footnotes` outside any container prints the notes there. A document without it keeps them at the end (#106).
+- `{widths="20,80"}` sets the column widths of a table, each at least 7% of the table (#103).
+
 ## [0.2.3] - 2026-12-19
 
 ### Improvements
