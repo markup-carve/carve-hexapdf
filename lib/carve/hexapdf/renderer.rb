@@ -98,10 +98,12 @@ module Carve
       # Column widths can make a block fail that has room without them.
       def draw(node, &)
         noted = @footnotes.size
+        budget = @references.budget
         @widths_used = false
         @c.atomically(&)
       rescue ::HexaPDF::Error, SystemStackError => e
         @footnotes.slice!(noted..)
+        @references.budget = budget
         @footnote_numbers.delete_if { |_, number| number > noted }
         if @widths_used && !@ignore_widths && !@c.placed && e.is_a?(::HexaPDF::Error)
           return without_widths { draw(node, &) }

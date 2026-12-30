@@ -17,6 +17,9 @@ module Carve
       # Blocks that are panels of a figure group when they carry a caption (C2-A-084).
       CAPTIONED_PANELS = %w[paragraph code_block block_quote].freeze
 
+      # What is left for generated text. A layout that is thrown away gives back what it took.
+      attr_accessor :budget
+
       def initialize(tree)
         @budget = [BUDGET, BUDGET_FACTOR * tree[:srcByteLength].to_i].max
         @targets = {}
@@ -28,8 +31,7 @@ module Carve
       # is unknown or the budget is spent.
       def inlines(xref)
         id = Anchors.fragment(xref[:href])
-        nodes = @targets.key?(id) ? (@texts[id] ||= text(@targets[id])) : []
-        cost = nodes.sum { |node| (node[:value] || node[:glyph] || node[:source]).to_s.bytesize }
+        nodes, cost = @targets.key?(id) ? (@texts[id] ||= priced(text(@targets[id]))) : [[], 0]
         return [text_node(xref[:key])] if cost.zero? || cost > @budget
 
         @budget -= cost
@@ -44,6 +46,10 @@ module Carve
       end
 
       private
+
+      def priced(nodes)
+        [nodes, nodes.sum { |node| (node[:value] || node[:glyph] || node[:source] || "\u00A0").to_s.bytesize }]
+      end
 
       # The first node with an id is its target (C2-A-039).
       def add_targets(node)
@@ -74,8 +80,10 @@ module Carve
       def captioned(node)
         return node unless node[:type] == "block_extension"
 
-        content = CrossReferences.extension_content(node)
-        content.size == 1 && content.first[:type] == "code_block" ? content.first : node
+        source = node[:source]
+        claimed = source ? source[:form] == "fence" : Array(node[:children]).empty? && (node[:slots] || {}).empty?
+        content = Array(node[:fallback])
+        claimed && content.size == 1 && content.first[:type] == "code_block" ? content.first : node
       end
 
       # The inlines before the number of a caption, and the number.
@@ -93,10 +101,16 @@ module Carve
       def text((content, number))
         return leaves(content) unless number
 
-        label = leaves(content, symbols: true)
-        label[-1] = label.last.merge(value: label.last[:value].rstrip) if label.last && label.last[:value]
-        label.pop if label.last && label.last[:value] == ""
+        label = without_trailing_space(leaves(content, symbols: true))
         [*label, text_node(label.empty? ? number : " #{number}")]
+      end
+
+      def without_trailing_space(nodes)
+        *rest, last = nodes
+        return nodes if last.nil? || last[:type] == "smart_punctuation"
+
+        value = last[:value].to_s.rstrip
+        value.empty? ? without_trailing_space(rest) : [*rest, text_node(value)]
       end
 
       # Iterative, since the tree may be too deep to recurse into. Only a label
@@ -109,12 +123,20 @@ module Carve
           if LEAVES.include?(node[:type])
             out << node.except(:attrs)
           elsif (value = leaf_text(node, symbols))
-            out << text_node(value)
+            append(out, value)
           else
             stack.concat(content(node).reverse)
           end
         end
         out
+      end
+
+      # Joined, so a heading of many parts costs one run for each reference.
+      def append(out, value)
+        return if value.empty?
+        return out << text_node(value) unless out.last && out.last[:type] == "text"
+
+        out.last[:value] << value
       end
 
       def leaf_text(node, symbols)
@@ -136,13 +158,13 @@ module Carve
         case node[:type]
         when "ruby"
           Array(node[:pairs]).flat_map { |pair| [*pair[:base], text_node("("), *pair[:annotation], text_node(")")] }
-        when "inline_extension" then node[:name] == "index" ? [] : CrossReferences.extension_content(node)
+        when "inline_extension" then node[:name] == "index" ? [] : Array(node[:children])
         else Array(node[:children])
         end
       end
 
       def text_node(value)
-        { type: "text", value: value.to_s }
+        { type: "text", value: value.to_s.dup }
       end
 
       # In document order. Iterative, since the tree may be too deep to recurse into.

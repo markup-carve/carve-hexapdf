@@ -92,6 +92,63 @@ class CrossReferenceTest < Minitest::Test
     assert_equal [{ type: "text", value: "x" }], references.inlines({ type: "xref", key: "a", href: "#a" })
   end
 
+  def references(*heading, **root)
+    target = { type: "heading", attrs: { id: "a" }, children: heading }
+    Carve::Hexapdf::CrossReferences.new({ type: "document", children: [target], **root })
+  end
+
+  def test_parts_without_text_cost_no_run
+    silent = Array.new(50) { { type: "xref", key: "a", href: "#a" } }
+    parts = [{ type: "text", value: "X" }, *silent, { type: "strong", children: [{ type: "text", value: "Y" }] }]
+    assert_equal [{ type: "text", value: "XY" }], references(*parts).inlines({ key: "a", href: "#a" })
+  end
+
+  def test_the_tree_keeps_its_text
+    ast = Carve.parse("= A *b* c\n\nSee </#A-b-c>.\n")
+    copy = Marshal.load(Marshal.dump(ast))
+    assert_includes text_of(Carve::Hexapdf.render_ast(ast)), "See A b c."
+    assert_equal copy, ast
+  end
+
+  def test_a_no_break_space_counts_toward_the_budget
+    index = references({ type: "non_breaking_space" }, { type: "text", value: "x" })
+    assert_equal(-3, index.budget.then { |before| index.inlines({ key: "a", href: "#a" }) && index.budget - before })
+  end
+
+  def test_a_block_drawn_a_second_time_keeps_its_reference_text
+    long = "word " * 120_000
+    heading = { type: "heading", level: 1, attrs: { id: "a" }, children: [{ type: "text", value: long }] }
+    renderer = Carve::Hexapdf::Renderer.new(HexaPDF::Composer.new)
+    renderer.instance_variable_set(:@footnotes, [])
+    renderer.instance_variable_set(:@footnote_numbers, {})
+    index = Carve::Hexapdf::CrossReferences.new({ type: "document", children: [heading] })
+    renderer.instance_variable_set(:@references, index)
+    before = index.budget
+    capture_io do
+      renderer.draw({ type: "paragraph", children: [] }) do
+        index.inlines({ key: "a", href: "#a" })
+        raise HexaPDF::Error, "no room"
+      end
+    end
+    assert_equal before, index.budget
+  end
+
+  def test_a_label_ends_without_white_space
+    assert_includes drawn("{#q}\n> q\n^ Figure [^1] #: T\n\nSee </#q>.\n\n[^1]: n\n"), "See Figure 1."
+  end
+
+  def test_a_container_that_holds_a_captioned_code_block_is_no_panel
+    source = "::: figure\n:::: details \"D\"\n```rb\nx\n```\n^ Code\n::::\n\n{#b}\n| b |\n:::\n^ Figure #: Both\n\nSee </#b>.\n"
+    assert_includes with_extension(source, "carve.details"), "See Figure 1a."
+  end
+
+  def test_an_extension_in_a_heading_gives_the_text_of_its_children
+    source = "{#a}\n= My :wiki[foo] page\n\nSee </#a>.\n"
+    html = Carve.render_with_host(source, options: { extensions: ["carve.wiki"] })["html"]
+    assert_includes html, '<a href="#a">My  page</a>'
+    assert_includes with_extension(source, "carve.wiki"), "See My  page."
+  end
+
   def test_an_extension_draws_its_fallback_with_resolved_references
     source = "{#a}\n= Head\n\n:spoiler[see </#a> and [text][r]]\n\n[r]: https://a.org\n"
     assert_equal "Headsee Head and text", with_extension(source, "carve.spoiler")
