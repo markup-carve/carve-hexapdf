@@ -109,9 +109,12 @@ Carve::Hexapdf.render_from_file(
 ```
 
 Warnings and dependencies follow the 0.2 engine schema: a warning names its
-cause in `code` (`include-not-found`, `include-outside-root`, `include-cycle`),
+cause in `code` (`include-not-found`, `include-outside-root`, `include-cycle`,
+or, with carve-lang 0.2.4, `include-budget` past 1,000 includes, refused ones
+counted too),
 and a dependency carries `path`, `from`, `read` and, when it was read, the
-`file` id below the root.
+`file` id below the root. The list holds at most 100 warnings;
+`suppressed_warnings` is the number of further ones.
 
 `extensions:` and `profile:` reach the engine on the include path; without a
 root they raise rather than being dropped. In Carve 0.2 a profile restricts the
@@ -121,9 +124,11 @@ profiles yet. `extensions:` takes Carve 0.2 standard extension names
 file too. The navigation extensions (`carve.headingNumbers`,
 `carve.headingPermalinks`, `carve.toc`, `carve.tocPlacement`, `carve.autolink`,
 `carve.externalLinks`, `carve.headingLevelShift`, `carve.headingReference`,
-`carve.linkPolicy`) are document transforms: they edit the view the engine
+`carve.linkPolicy`, `carve.tableChart`) are document transforms: they edit the view the engine
 renders, not the parse tree, so with `extensions:` set the PDF is drawn from
-that view. Any other extension prints the fallback the engine gives it.
+that view. `carve.tableChart` needs carve-lang 0.2.4 and
+adds no chart to the PDF, which shows the table.
+Any other extension prints the fallback the engine gives it.
 
 ### Images
 

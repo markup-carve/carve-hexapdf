@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improvements
 
+- With carve-lang 0.2.4, a document reads at most 1,000 includes, refused ones counted too. Later ones are drawn as written (#108).
 - Ordered lists are numbered as written: `iv.`, `b)` and `3.` were all drawn as `1.`, `2.`, `3.` with a period (#106).
 - The first `::: footnotes` outside any container prints the notes there. A document without it keeps them at the end (#106).
 - `{widths="20,80"}` sets the column widths of a table, each at least 7% of the table (#103).
