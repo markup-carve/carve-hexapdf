@@ -726,13 +726,13 @@ module Carve
         header_style = style_for("table.header")
         columns = column_alignments(node)
 
-        cell_boxes = rows.zip(resolved).map do |row_node, row|
+        # Each cell is a callable: HexaPDF asks for the header on every page, and a box holds its place on one page.
+        cells = rows.zip(resolved).map do |row_node, row|
           @anchors.within(row_node) { row.map { |o| table_cell(o, table_style, header_style, columns) } }
         end
 
-        # HexaPDF asks for the header on every page and empties the hashes it gets.
-        header = header_count.positive? ? ->(_t) { [cell_boxes.first.map(&:dup)] } : nil
-        body = header_count.positive? ? cell_boxes[1..] : cell_boxes
+        header = header_count.positive? ? ->(_t) { [cells.first.map(&:call)] } : nil
+        body = cells.drop(header_count).map { |row| row.map(&:call) }
 
         # A cell of fixed height can fail in a narrow column when it is drawn, too late to go back.
         widths = column_widths(node, resolved) unless table_style[:height] || header_style[:height]
@@ -756,10 +756,12 @@ module Carve
         column = columns[origin[:col]] || {}
         align = origin[:cell][:align] || column[:align]
         box_opts[:text_align] = CELL_ALIGN[align] if CELL_ALIGN.key?(align)
-        hash = { content: @layout.formatted_text_box(runs, **box_opts) }
-        hash[:col_span] = origin[:col_span] if origin[:col_span] > 1
-        hash[:row_span] = origin[:row_span] if origin[:row_span] > 1
-        hash
+        spans = origin.slice(:col_span, :row_span).select { |_, count| count > 1 }
+        # HexaPDF empties the runs it gets and adds to their arrays.
+        lambda do
+          copies = runs.map { |run| run.transform_values { |value| value.is_a?(Array) ? value.dup : value } }
+          { content: @layout.formatted_text_box(copies, **box_opts), **spans }
+        end
       end
 
       # A width is a share of the table width (C2-B-212), which HexaPDF takes as
