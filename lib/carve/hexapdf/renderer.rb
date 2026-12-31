@@ -726,13 +726,13 @@ module Carve
         header_style = style_for("table.header")
         columns = column_alignments(node)
 
-        # Each cell is a callable: HexaPDF asks for the header on every page, and a box holds its place on one page.
-        cells = rows.zip(resolved).map do |row_node, row|
-          @anchors.within(row_node) { row.map { |o| table_cell(o, table_style, header_style, columns) } }
+        body = rows.zip(resolved).each_with_index.map do |(row_node, row), index|
+          cells = @anchors.within(row_node) { row.map { |o| table_cell(o, table_style, header_style, columns) } }
+          index < header_count ? cells : cells.map(&:call)
         end
-
-        header = header_count.positive? ? ->(_t) { [cells.first.map(&:call)] } : nil
-        body = cells.drop(header_count).map { |row| row.map(&:call) }
+        # HexaPDF asks for the header on every page, and a box holds its place on one page.
+        header_cells = body.shift if header_count.positive?
+        header = header_cells && ->(_t) { [header_cells.map(&:call)] }
 
         # A cell of fixed height can fail in a narrow column when it is drawn, too late to go back.
         widths = column_widths(node, resolved) unless table_style[:height] || header_style[:height]
@@ -744,6 +744,7 @@ module Carve
         target.formatted_text(inline_runs(caption, italic: true, font_family: style[:font]), **style)
       end
 
+      # Returns a callable that makes a new box each time.
       def table_cell(origin, table_style, header_style, columns)
         cell_style = origin[:header] ? table_style.merge(header_style) : table_style
         runs = @anchors.within(origin[:cell]) do
