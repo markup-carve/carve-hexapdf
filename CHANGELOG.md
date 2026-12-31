@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Code blocks and line blocks keep their indentation, and a line block no longer loses its content. An escaped space is drawn, so `10\ kg` no longer becomes `10kg` (#102).
 - Every task shows its own mark (`[/]`, `[?]`, `[-]`), ordered tasks keep their numbers, and items without a task keep their list marker. The number column grows with the widest number (#102).
 - Text joined by no-break spaces that is wider than its line breaks where the line is full. The render never finished (#102).
-- A table that continues on another page repeats its header text, which was blank from the second page on, and a link to the id of a table row leads to that row (#103).
+- A table that continues on another page repeats its header text, which was blank from the second page on, and a link to the id of a table row leads to that row (#103, #109).
 - Highlighted text has its background color, which `highlight_color:` and the `highlight` style control (#104).
 - Labels of divs, admonitions and directives, and the titles of directives, are drawn. An endnote that starts with a block has its number (#104).
 

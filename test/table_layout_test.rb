@@ -47,6 +47,27 @@ class TableLayoutTest < Minitest::Test
     assert_equal 90, drawn.flatten(1).count { |string, *| string == "item" }
   end
 
+  def test_the_header_stays_in_its_row_below_other_content
+    drawn = pages(draw("# Report\n\nIntro.\n\n|= Name |= Value |\n#{"| item | 42 |\n" * 90}"))
+    assert_operator drawn.size, :>, 2
+    drawn.each do |strings|
+      _, x, y = strings.find { |string, *| string == "Name" }
+      _, item_x, item_y = strings.find { |string, *| string == "item" }
+      row = strings.select { |string, *| string == "item" }.map(&:last).each_cons(2).map { |a, b| a - b }.first
+      assert_in_delta item_x, x, 0.1
+      assert_in_delta row, y - item_y, 1
+    end
+  end
+
+  def test_a_footnote_in_a_repeated_header_is_numbered_once
+    drawn = pages(draw("Intro.\n\n|= Name[^n] |\n#{"| item |\n" * 90}\nAfter[^m].\n\n[^n]: First\n\n[^m]: Second\n"))
+    headers = drawn.map { |strings| strings.map(&:first).join[/Name(.*?)item/, 1] }.compact
+    assert_operator headers.size, :>, 2
+    assert_equal 1, headers.uniq.size
+    assert_includes headers.first, "1"
+    assert_match(/After.*2/, drawn.last.map(&:first).join)
+  end
+
   def test_a_header_cell_that_spans_columns_repeats_with_its_span
     drawn = pages(draw("|= Wide |= < |= Last |\n#{"| a | b | c |\n" * 40}"))
     assert_equal drawn[0].first(2), drawn[1].first(2)
